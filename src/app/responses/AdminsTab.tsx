@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, RefreshCw, Shield } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
 import AddAdminModal from "./AddAdminModal";
+import TablePagination from "@/components/TablePagination";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
 import {
   filterAssembliesForAdmin,
@@ -63,6 +64,10 @@ export default function AdminsTab() {
   const [sortMode, setSortMode] = useState<SortMode>("latest");
   const [modalOpen, setModalOpen] = useState(false);
   const [actionId, setActionId] = useState<number | null>(null);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [statsRows, setStatsRows] = useState<SurveyAdminRow[]>([]);
 
   const loadAdmins = useCallback(async () => {
     const token = localStorage.getItem("token");
@@ -74,21 +79,58 @@ export default function AdminsTab() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/survey-admins`, {
+      const params = new URLSearchParams({
+        limit: String(pageSize),
+        offset: String(offset),
+        sort: sortMode,
+      });
+      if (query.trim()) params.set("q", query.trim());
+      if (contextAssembly) params.set("context_assembly", contextAssembly);
+      const res = await fetch(`${API_BASE_URL}/api/survey-admins?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Failed to load admins");
-      const data = (await res.json()) as SurveyAdminRow[];
-      setAdmins(Array.isArray(data) ? data : []);
+      const data = (await res.json()) as { items: SurveyAdminRow[]; total: number };
+      setAdmins(Array.isArray(data.items) ? data.items : []);
+      setTotal(typeof data.total === "number" ? data.total : 0);
     } catch {
       setError("Could not load admins");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [contextAssembly, offset, pageSize, query, sortMode]);
+
+  const loadStats = useCallback(async () => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    try {
+      const params = new URLSearchParams({ all: "1", sort: sortMode });
+      if (query.trim()) params.set("q", query.trim());
+      if (contextAssembly) params.set("context_assembly", contextAssembly);
+      const res = await fetch(`${API_BASE_URL}/api/survey-admins?${params}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { items: SurveyAdminRow[] };
+      setStatsRows(Array.isArray(data.items) ? data.items : []);
+    } catch {
+      setStatsRows([]);
+    }
+  }, [contextAssembly, query, sortMode]);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [query, contextAssembly, sortMode, pageSize]);
 
   useEffect(() => {
     void loadAdmins();
+  }, [loadAdmins]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  useEffect(() => {
     fetch(`${API_BASE_URL}/api/assemblies`)
       .then((res) => res.json())
       .then((data) => {
@@ -105,42 +147,13 @@ export default function AdminsTab() {
     }
   }, [adminProfile]);
 
-  const scoped = useMemo(() => {
-    if (!contextAssembly) return admins;
-    const asmNo = Number(contextAssembly);
-    return admins.filter(
-      (row) => row.assembly_no == null || row.assembly_no === asmNo || row.is_protected,
-    );
-  }, [admins, contextAssembly]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    let rows = scoped;
-    if (q) {
-      rows = rows.filter(
-        (a) =>
-          a.display_name.toLowerCase().includes(q) ||
-          a.username.toLowerCase().includes(q) ||
-          a.mobile.includes(q),
-      );
-    }
-    return [...rows].sort((a, b) => {
-      if (sortMode === "name-asc") return a.display_name.localeCompare(b.display_name);
-      if (sortMode === "name-desc") return b.display_name.localeCompare(a.display_name);
-      if (sortMode === "oldest") {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-      }
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    });
-  }, [scoped, query, sortMode]);
-
   const stats = useMemo(() => {
     return {
-      total: scoped.length,
-      active: scoped.filter((a) => !a.disabled).length,
-      blocked: scoped.filter((a) => a.disabled).length,
+      total: statsRows.length,
+      active: statsRows.filter((a) => !a.disabled).length,
+      blocked: statsRows.filter((a) => a.disabled).length,
     };
-  }, [scoped]);
+  }, [statsRows]);
 
   const toggleBlocked = async (row: SurveyAdminRow) => {
     if (row.is_protected || row.id <= 0) return;
@@ -158,6 +171,7 @@ export default function AdminsTab() {
       });
       if (!res.ok) throw new Error("Update failed");
       await loadAdmins();
+      await loadStats();
     } catch {
       setError("Could not update admin status");
     } finally {
@@ -237,10 +251,12 @@ export default function AdminsTab() {
       {error ? <p className="ps-field-records-meta text-red-600">{error}</p> : null}
 
       <ul className="ps-manage-admins-list">
-        {filtered.length === 0 ? (
+        {loading && admins.length === 0 ? (
+          <li className="ps-manage-admins-empty">Loading admins…</li>
+        ) : admins.length === 0 ? (
           <li className="ps-manage-admins-empty">No admins match this filter.</li>
         ) : (
-          filtered.map((row) => {
+          admins.map((row) => {
             const blocked = row.disabled;
             const busy = actionId === row.id;
             return (
@@ -287,6 +303,18 @@ export default function AdminsTab() {
           })
         )}
       </ul>
+
+      <TablePagination
+        total={total}
+        offset={offset}
+        pageSize={pageSize}
+        onPageChange={setOffset}
+        onPageSizeChange={(size) => {
+          setPageSize(size);
+          setOffset(0);
+        }}
+        pageSizeOptions={[10, 25, 50]}
+      />
 
       <AddAdminModal
         open={modalOpen}

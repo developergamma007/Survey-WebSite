@@ -1,16 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import TablePagination from "@/components/TablePagination";
 import { API_BASE_URL } from "@/lib/config";
-
-type SurveyUserRow = {
-  id: number;
-  username: string;
-  display_name: string;
-  mobile: string;
-  created_at: string;
-  disabled: boolean;
-};
+import { fetchSurveyUsersPage, type SurveyUserRow } from "@/lib/surveyUsersApi";
 
 type UserSort = "name-asc" | "name-desc" | "newest" | "oldest";
 
@@ -30,38 +23,45 @@ function formatDate(value: string) {
 
 export default function UsersTab() {
   const [users, setUsers] = useState<SurveyUserRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [sort, setSort] = useState<UserSort>("newest");
   const [actionId, setActionId] = useState<number | null>(null);
 
-  const reload = () => {
+  useEffect(() => {
+    const handle = window.setTimeout(() => setDebouncedQuery(query), 300);
+    return () => window.clearTimeout(handle);
+  }, [query]);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [debouncedQuery, sort, pageSize]);
+
+  const reload = useCallback(async () => {
     const token = localStorage.getItem("token");
     if (!token) return;
     setLoading(true);
-    fetch(`${API_BASE_URL}/api/survey-users`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error("Failed to load users");
-        return res.json() as Promise<SurveyUserRow[]>;
-      })
-      .then((data) =>
-        setUsers(
-          Array.isArray(data)
-            ? data.filter(
-                (u) =>
-                  u.display_name?.toLowerCase() !== "admin@iswot.io" &&
-                  !u.username.toLowerCase().includes("admin_iswot") &&
-                  !u.username.toLowerCase().startsWith("surveyor_admin"),
-              )
-            : [],
-        ),
-      )
-      .catch(() => setError("Could not load survey users"))
-      .finally(() => setLoading(false));
-  };
+    setError(null);
+    try {
+      const page = await fetchSurveyUsersPage(token, {
+        limit: pageSize,
+        offset,
+        q: debouncedQuery,
+        sort,
+      });
+      setUsers(page.items);
+      setTotal(page.total);
+    } catch {
+      setError("Could not load survey users");
+    } finally {
+      setLoading(false);
+    }
+  }, [debouncedQuery, offset, pageSize, sort]);
 
   useEffect(() => {
     const token = localStorage.getItem("token");
@@ -70,50 +70,8 @@ export default function UsersTab() {
       setLoading(false);
       return;
     }
-
-    fetch(`${API_BASE_URL}/api/survey-users`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error("Failed to load users");
-        return res.json() as Promise<SurveyUserRow[]>;
-      })
-      .then((data) =>
-        setUsers(
-          Array.isArray(data)
-            ? data.filter(
-                (u) =>
-                  u.display_name?.toLowerCase() !== "admin@iswot.io" &&
-                  !u.username.toLowerCase().includes("admin_iswot") &&
-                  !u.username.toLowerCase().startsWith("surveyor_admin"),
-              )
-            : [],
-        ),
-      )
-      .catch(() => setError("Could not load survey users"))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    let rows = users;
-    if (q) {
-      rows = rows.filter(
-        (u) =>
-          u.display_name.toLowerCase().includes(q) ||
-          u.mobile.includes(q) ||
-          u.username.toLowerCase().includes(q),
-      );
-    }
-    rows = [...rows].sort((a, b) => {
-      if (sort === "name-asc") return (a.display_name || a.username).localeCompare(b.display_name || b.username);
-      if (sort === "name-desc") return (b.display_name || b.username).localeCompare(a.display_name || a.username);
-      const ta = new Date(a.created_at).getTime();
-      const tb = new Date(b.created_at).getTime();
-      return sort === "oldest" ? ta - tb : tb - ta;
-    });
-    return rows;
-  }, [users, query, sort]);
+    void reload();
+  }, [reload]);
 
   const disableUser = async (user: SurveyUserRow) => {
     const token = localStorage.getItem("token");
@@ -125,7 +83,7 @@ export default function UsersTab() {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
-      reload();
+      void reload();
     } finally {
       setActionId(null);
     }
@@ -162,7 +120,7 @@ export default function UsersTab() {
             <option value="name-asc">A–Z</option>
             <option value="name-desc">Z–A</option>
           </select>
-          <span className="ps-field-records-count">{filtered.length} users</span>
+          <span className="ps-field-records-count">{total} users</span>
         </div>
       </div>
 
@@ -184,14 +142,20 @@ export default function UsersTab() {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {users.length === 0 && !loading ? (
                 <tr>
                   <td colSpan={6} className="ps-field-records-empty">
                     No survey users found.
                   </td>
                 </tr>
+              ) : loading && users.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="ps-field-records-empty">
+                    Loading…
+                  </td>
+                </tr>
               ) : (
-                filtered.map((user) => (
+                users.map((user) => (
                   <tr key={user.id}>
                     <td>
                       <span className="ps-cell-text">{user.display_name || "—"}</span>
@@ -232,6 +196,16 @@ export default function UsersTab() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          total={total}
+          offset={offset}
+          pageSize={pageSize}
+          onPageChange={setOffset}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setOffset(0);
+          }}
+        />
       </div>
     </div>
   );

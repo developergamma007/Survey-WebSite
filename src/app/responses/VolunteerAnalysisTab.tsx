@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import TablePagination from "@/components/TablePagination";
 import {
   BarChart3,
   Download,
@@ -285,6 +286,8 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   const [sort, setSort] = useState<SortOption>("responses");
   const [mode, setMode] = useState<DisplayMode>("table");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [tableOffset, setTableOffset] = useState(0);
+  const [tablePageSize, setTablePageSize] = useState(25);
   const [wardToAssembly, setWardToAssembly] = useState<Map<string, string>>(() => new Map());
 
   useEffect(() => {
@@ -387,6 +390,16 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
       return b.responses - a.responses || a.name.localeCompare(b.name);
     });
   }, [filteredResponses, view, sort, assemblyForRow]);
+
+  useEffect(() => {
+    setTableOffset(0);
+  }, [view, sort, selectedAssemblies, selectedWards, tablePageSize]);
+
+  const visibleRows = useMemo(
+    () => rows.slice(tableOffset, tableOffset + tablePageSize),
+    [rows, tableOffset, tablePageSize],
+  );
+
   const gpsPoints = useMemo(
     () => filteredResponses.filter(isLocationCaptured),
     [filteredResponses]
@@ -576,7 +589,7 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {rows.map((row) => <tr key={row.id} className="hover:bg-slate-50">
+                {visibleRows.map((row) => <tr key={row.id} className="hover:bg-slate-50">
                   {view === "surveyor" ? (
                     <>
                       <Cell strong>{row.name}</Cell>
@@ -616,6 +629,16 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
                 )}
               </tbody>
             </table>
+            <TablePagination
+              total={rows.length}
+              offset={tableOffset}
+              pageSize={tablePageSize}
+              onPageChange={setTableOffset}
+              onPageSizeChange={(size) => {
+                setTablePageSize(size);
+                setTableOffset(0);
+              }}
+            />
           </div>
         ) : (
           <div className="mt-3 rounded-lg border border-slate-200 bg-white p-4">

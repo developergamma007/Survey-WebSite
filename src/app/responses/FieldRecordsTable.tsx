@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import TablePagination from "@/components/TablePagination";
+import { fetchAllSurveyResponses, fetchSurveyResponsesPage } from "@/lib/responsesApi";
 import { Download, MapPin, Trash2 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
 import { FieldRecordAudio } from "@/components/FieldRecordAudio";
@@ -9,7 +11,6 @@ import { hasSurveyAudio } from "@/lib/audioRecording";
 import {
   BASE_RECORD_COLUMNS,
   getRecordCellValue,
-  surveyDurationSeconds,
   type RecordColumn,
   type SurveyResponseRow,
 } from "@/lib/surveyFieldKeys";
@@ -17,21 +18,16 @@ import { exportRecordsExcel } from "@/lib/surveyAudioExport";
 import { questionAnswerKey, questionColumnLabel } from "@/lib/surveyText";
 import { canMutateFieldRecords, canViewFieldRecordAudio } from "@/lib/adminUsers";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
-import {
-  countUnassignedAssembly,
-  countUnassignedWard,
-} from "@/lib/fieldRecordsFilter";
-import { filterFieldRecordsByWardValue, MULTI_FILTER_ALL, type MultiFilterValue } from "@/lib/multiScopeFilter";
+import { MULTI_FILTER_ALL, type MultiFilterValue } from "@/lib/multiScopeFilter";
 import { isFieldSupervisorProfile, supervisorCellClass, supervisorCellText } from "@/lib/fieldRecordDisplay";
 
-const ROWS_PER_BATCH = 40;
+const DEFAULT_PAGE_SIZE = 50;
 
 type Ward = { id: number; ward_name_en: string };
 type WardQuestion = { id: number; text: string; options: string };
 type ReviewFilter = "all" | "approved" | "rejected" | "pending";
 
 type Props = {
-  responses: SurveyResponseRow[];
   onRefresh?: () => void;
 };
 
@@ -122,7 +118,7 @@ function rowReviewClass(status: string | null | undefined): string {
   return "";
 }
 
-export default function FieldRecordsTable({ responses, onRefresh }: Props) {
+export default function FieldRecordsTable({ onRefresh }: Props) {
   const adminProfile = useAdminDashboardProfile();
   const supervisorMode = isFieldSupervisorProfile(adminProfile);
   const showAudio = canViewFieldRecordAudio(adminProfile);
@@ -135,10 +131,18 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [wardQuestions, setWardQuestions] = useState<WardQuestion[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(ROWS_PER_BATCH);
+  const [responses, setResponses] = useState<SurveyResponseRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [scopedTotal, setScopedTotal] = useState(0);
+  const [unassignedAssemblyCount, setUnassignedAssemblyCount] = useState(0);
+  const [unassignedWardCount, setUnassignedWardCount] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [loadingRows, setLoadingRows] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLTableRowElement>(null);
 
   useEffect(() => {
     fetch(`${API_BASE_URL}/api/wards`)
@@ -184,47 +188,41 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
 
   const visibleColumns = useMemo(() => [...baseColumns, ...dynamicColumns], [baseColumns, dynamicColumns]);
 
-  const filteredRows = useMemo(() => {
-    let rows = filterFieldRecordsByWardValue(responses, wardFilter);
-    if (reviewFilter !== "all") {
-      rows = rows.filter((r) => (r.review_status || "pending") === reviewFilter);
-    }
-    const minSec = durMin.trim() ? parseFloat(durMin) * (durMin.includes(".") ? 1 : 60) : null;
-    const maxSec = durMax.trim() ? parseFloat(durMax) * (durMax.includes(".") ? 1 : 60) : null;
-    if (minSec != null || maxSec != null) {
-      rows = rows.filter((r) => {
-        const sec = surveyDurationSeconds(r);
-        if (sec == null) return false;
-        if (minSec != null && sec < minSec) return false;
-        if (maxSec != null && sec > maxSec) return false;
-        return true;
+  const reloadPage = useCallback(async () => {
+    const t = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!t) return;
+    setLoadingRows(true);
+    setFetchError(null);
+    try {
+      const page = await fetchSurveyResponsesPage(t, {
+        wardFilter,
+        reviewFilter,
+        durMin,
+        durMax,
+        limit: pageSize,
+        offset,
       });
+      setResponses(page.items);
+      setTotal(page.total);
+      setScopedTotal(page.scoped_total);
+      setUnassignedAssemblyCount(page.unassigned_assembly_count);
+      setUnassignedWardCount(page.unassigned_ward_count);
+    } catch {
+      setFetchError("Could not load field records");
+    } finally {
+      setLoadingRows(false);
     }
-    return rows;
-  }, [responses, wardFilter, reviewFilter, durMin, durMax]);
-
-  const visibleRows = useMemo(() => filteredRows.slice(0, visibleCount), [filteredRows, visibleCount]);
-  const hasMore = visibleCount < filteredRows.length;
+  }, [wardFilter, reviewFilter, durMin, durMax, pageSize, offset]);
 
   useEffect(() => {
-    setVisibleCount(ROWS_PER_BATCH);
+    void reloadPage();
+  }, [reloadPage]);
+
+  useEffect(() => {
+    setOffset(0);
+    setSelectedIds(new Set());
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [wardFilter, reviewFilter, durMin, durMax, filteredRows.length]);
-
-  const loadMore = useCallback(() => {
-    setVisibleCount((prev) => Math.min(prev + ROWS_PER_BATCH, filteredRows.length));
-  }, [filteredRows.length]);
-
-  useEffect(() => {
-    const root = scrollRef.current;
-    const target = sentinelRef.current;
-    if (!root || !target || !hasMore) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting) loadMore();
-    }, { root, rootMargin: "120px", threshold: 0 });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [hasMore, loadMore, visibleRows.length]);
+  }, [wardFilter, reviewFilter, durMin, durMax, pageSize]);
 
   const token = () => (typeof window !== "undefined" ? localStorage.getItem("token") : null);
 
@@ -236,6 +234,7 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
       headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" },
       body: JSON.stringify({ review_status }),
     });
+    await reloadPage();
     onRefresh?.();
   };
 
@@ -250,11 +249,25 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
       body: JSON.stringify({ ids: Array.from(selectedIds) }),
     });
     setSelectedIds(new Set());
+    await reloadPage();
     onRefresh?.();
   };
 
   const handleExport = async () => {
-    await exportRecordsExcel(filteredRows, visibleColumns, "field-records.xlsx");
+    const t = token();
+    if (!t) return;
+    setExporting(true);
+    try {
+      const allRows = await fetchAllSurveyResponses(t, {
+        wardFilter,
+        reviewFilter,
+        durMin,
+        durMax,
+      });
+      await exportRecordsExcel(allRows, visibleColumns, "field-records.xlsx");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const toggleRow = (id: number) => {
@@ -275,9 +288,9 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
             wards={wards}
             value={wardFilter}
             onChange={setWardFilter}
-            unassignedAssemblyCount={countUnassignedAssembly(responses)}
-            unassignedWardCount={countUnassignedWard(responses)}
-            totalCount={responses.length}
+            unassignedAssemblyCount={unassignedAssemblyCount}
+            unassignedWardCount={unassignedWardCount}
+            totalCount={scopedTotal}
           />
           <select
             className="rounded-md border border-slate-200 px-2 py-1.5 text-xs font-semibold"
@@ -305,15 +318,15 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
               Delete ({selectedIds.size})
             </button>
           ) : null}
-          <button type="button" onClick={handleExport} className="ps-field-records-export">
+          <button type="button" onClick={() => void handleExport()} disabled={exporting} className="ps-field-records-export disabled:opacity-50">
             <Download size={14} />
-            Export Excel
+            {exporting ? "Exporting…" : "Export Excel"}
           </button>
         </div>
       </div>
 
       <p className="ps-field-records-meta">
-        Showing {visibleRows.length} of {filteredRows.length} rows
+        {loadingRows ? "Loading records…" : fetchError ? fetchError : `${total} matching record(s)`}
         {loadingQuestions && singleWardForQuestions ? " — loading ward questions…" : ""}
       </p>
 
@@ -339,7 +352,13 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
               </tr>
             </thead>
             <tbody>
-              {filteredRows.length === 0 ? (
+              {loadingRows ? (
+                <tr>
+                  <td colSpan={visibleColumns.length + (canMutate ? 2 : 0)} className="ps-field-records-empty">
+                    Loading…
+                  </td>
+                </tr>
+              ) : responses.length === 0 ? (
                 <tr>
                   <td colSpan={visibleColumns.length + (canMutate ? 2 : 0)} className="ps-field-records-empty">
                     No records match this filter.
@@ -347,7 +366,7 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
                 </tr>
               ) : (
                 <>
-                  {visibleRows.map((row) => (
+                  {responses.map((row) => (
                     <tr key={row.id} className={rowReviewClass(row.review_status)}>
                       {canMutate ? (
                         <td>
@@ -376,16 +395,21 @@ export default function FieldRecordsTable({ responses, onRefresh }: Props) {
                       ) : null}
                     </tr>
                   ))}
-                  <tr ref={sentinelRef}>
-                    <td colSpan={visibleColumns.length + (canMutate ? 2 : 0)} className={`ps-field-records-load-more${hasMore ? "" : " is-done"}`}>
-                      {hasMore ? `Scroll (${visibleRows.length}/${filteredRows.length})` : `All ${filteredRows.length} loaded`}
-                    </td>
-                  </tr>
                 </>
               )}
             </tbody>
           </table>
         </div>
+        <TablePagination
+          total={total}
+          offset={offset}
+          pageSize={pageSize}
+          onPageChange={setOffset}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setOffset(0);
+          }}
+        />
       </div>
     </div>
   );

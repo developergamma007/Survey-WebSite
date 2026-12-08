@@ -13,8 +13,8 @@ import VolunteerAnalysisTab from "./VolunteerAnalysisTab";
 import { motion, AnimatePresence } from "framer-motion";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { API_BASE_URL } from "@/lib/config";
 import type { SurveyResponseRow } from "@/lib/surveyFieldKeys";
+import { fetchAllSurveyResponses } from "@/lib/responsesApi";
 import { clearSurveyorSession, fetchSurveyorProfile, saveCachedProfile, type SurveyorProfile } from "@/lib/surveyorSession";
 import { AdminDashboardProvider } from "./AdminDashboardContext";
 import { lockedAssemblyLabel, isAssemblyScopedAdmin } from "@/lib/adminAssemblyScope";
@@ -28,6 +28,8 @@ type AdminTab = "analytics" | "list" | "questions" | "fields" | "users" | "admin
 
 const VALID_TABS: AdminTab[] = ["analytics", "list", "questions", "fields", "users", "admins", "volunteer-analysis"];
 
+const TABS_NEEDING_FULL_RESPONSES: AdminTab[] = ["analytics", "volunteer-analysis"];
+
 function parseTab(value: string | null): AdminTab {
     if (value && VALID_TABS.includes(value as AdminTab)) {
         return value as AdminTab;
@@ -37,6 +39,7 @@ function parseTab(value: string | null): AdminTab {
 
 function ResponsesPageInner() {
     const [responses, setResponses] = useState<SurveyResponseRow[]>([]);
+    const [responsesLoading, setResponsesLoading] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const router = useRouter();
@@ -70,24 +73,6 @@ function ResponsesPageInner() {
                 saveCachedProfile(profile);
                 setAdminProfile(profile);
 
-                const res = await fetch(`${API_BASE_URL}/api/responses`, {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                });
-
-                if (res.status === 401 || res.status === 403) {
-                    clearSurveyorSession();
-                    router.push("/login");
-                    return;
-                }
-
-                if (!res.ok) {
-                    throw new Error("Failed to fetch responses");
-                }
-
-                const data = await res.json();
-                setResponses(data);
             } catch (err) {
                 setError("Error loading data");
             } finally {
@@ -98,13 +83,38 @@ function ResponsesPageInner() {
         fetchResponses();
     }, [router]);
 
+    useEffect(() => {
+        if (!TABS_NEEDING_FULL_RESPONSES.includes(activeTab)) return;
+        const token = localStorage.getItem("token");
+        if (!token || !adminProfile) return;
+
+        let cancelled = false;
+        setResponsesLoading(true);
+        fetchAllSurveyResponses(token)
+            .then((data) => {
+                if (!cancelled) setResponses(data);
+            })
+            .catch(() => {
+                if (!cancelled) setError("Error loading survey responses");
+            })
+            .finally(() => {
+                if (!cancelled) setResponsesLoading(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTab, adminProfile]);
+
     const refreshResponses = useCallback(async () => {
         const token = localStorage.getItem("token");
         if (!token) return;
-        const res = await fetch(`${API_BASE_URL}/api/responses`, {
-            headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) setResponses(await res.json());
+        setResponsesLoading(true);
+        try {
+            setResponses(await fetchAllSurveyResponses(token));
+        } finally {
+            setResponsesLoading(false);
+        }
     }, []);
 
     const handleLogout = () => {
@@ -257,17 +267,25 @@ function ResponsesPageInner() {
                                 transition={{ duration: 0.2, ease: "easeOut" }}
                             >
                                 {activeTab === 'analytics' ? (
-                                    <AnalyticsCharts data={responses} />
+                                    responsesLoading && responses.length === 0 ? (
+                                        <p className="ps-field-records-meta">Loading insights data…</p>
+                                    ) : (
+                                        <AnalyticsCharts data={responses} />
+                                    )
                                 ) : activeTab === 'list' ? (
-                                    <FieldRecordsTable responses={responses} onRefresh={refreshResponses} />
+                                    <FieldRecordsTable onRefresh={refreshResponses} />
                                 ) : activeTab === 'questions' ? (
-                                    <WardManagementTab responses={responses} />
+                                    <WardManagementTab />
                                 ) : activeTab === 'users' ? (
                                     <UsersTab />
                                 ) : activeTab === 'admins' ? (
                                     <AdminsTab />
                                 ) : activeTab === 'volunteer-analysis' ? (
-                                    <VolunteerAnalysisTab responses={responses} />
+                                    responsesLoading && responses.length === 0 ? (
+                                        <p className="ps-field-records-meta">Loading volunteer analysis…</p>
+                                    ) : (
+                                        <VolunteerAnalysisTab responses={responses} />
+                                    )
                                 ) : (
                                     <FormFieldsConfigTab />
                                 )}

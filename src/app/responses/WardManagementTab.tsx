@@ -5,6 +5,7 @@ import { Plus, Trash2, Save, ChevronRight, Layout, ListPlus, Copy, Check, Downlo
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { API_BASE_URL } from "@/lib/config";
+import { fetchAllSurveyResponses } from "@/lib/responsesApi";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
 import { filterAssembliesForAdmin, lockedAssemblyNo } from "@/lib/adminAssemblyScope";
 import MultiFilterSelect from "./MultiFilterSelect";
@@ -83,9 +84,6 @@ type SurveyResponseRow = {
     created_at: string;
 };
 
-type Props = {
-    responses?: SurveyResponseRow[];
-};
 
 function assemblyNosFromFilter(value: MultiFilterValue, allNos: string[]): string[] {
     if (value.mode === "all") return allNos;
@@ -126,7 +124,7 @@ function exportResponsesCsv(rows: SurveyResponseRow[], wardName?: string) {
     URL.revokeObjectURL(url);
 }
 
-export default function WardManagementTab({ responses = [] }: Props) {
+export default function WardManagementTab() {
     const adminProfile = useAdminDashboardProfile();
     const [assemblies, setAssemblies] = useState<Assembly[]>([]);
     const [assemblyFilter, setAssemblyFilter] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
@@ -720,7 +718,13 @@ export default function WardManagementTab({ responses = [] }: Props) {
                                 {message && <p className="text-[11px] font-medium text-emerald-600">{message}</p>}
                                 <button
                                     type="button"
-                                    onClick={() => exportResponsesCsv(responses, selectedWard.ward_name_en)}
+                                    onClick={() => {
+                                        const token = localStorage.getItem("token");
+                                        if (!token) return;
+                                        void fetchAllSurveyResponses(token).then((rows) =>
+                                            exportResponsesCsv(rows, selectedWard.ward_name_en),
+                                        );
+                                    }}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 transition-all hover:border-slate-300 hover:bg-slate-50"
                                 >
                                     <Download size={14} />
