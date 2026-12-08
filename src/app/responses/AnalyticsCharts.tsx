@@ -10,6 +10,7 @@ import {
 } from "recharts";
 import { Users, Vote, MapPin, Activity, ArrowUpRight, SlidersHorizontal, HelpCircle, Download } from "lucide-react";
 import { downloadSvgChartAsPng } from "@/lib/pieChartExport";
+import { legendNameWithPercent, PIE_LABEL_LINE_PROPS, renderPiePercentLabel } from "@/lib/pieChartLabels";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE_URL } from "@/lib/config";
@@ -394,23 +395,23 @@ function PieChartCard({
             {total === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-400">No data</p>
             ) : (
-                <div className={`w-full ${compact ? "h-44" : "h-48"}`}>
+                <div
+                    className={`w-full ${compact ? "h-52" : "h-56"}`}
+                    style={{ minHeight: compact ? 208 : 224 }}
+                >
                     <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
+                        <PieChart margin={{ top: 6, right: 12, left: 12, bottom: 2 }}>
                             <Pie
                                 data={data}
                                 cx="50%"
-                                cy="50%"
-                                innerRadius={compact ? 32 : 40}
-                                outerRadius={compact ? 52 : 65}
-                                paddingAngle={3}
+                                cy="44%"
+                                innerRadius={compact ? 30 : 36}
+                                outerRadius={compact ? 48 : 56}
+                                paddingAngle={2}
                                 dataKey="value"
-                                labelLine={false}
-                                label={({ percent }) =>
-                                    typeof percent === "number" && percent >= 0.05
-                                        ? `${Math.round(percent * 100)}%`
-                                        : ""
-                                }
+                                nameKey="name"
+                                labelLine={PIE_LABEL_LINE_PROPS}
+                                label={renderPiePercentLabel}
                             >
                                 {data.map((entry, index) => (
                                     <Cell key={`${entry.name}-${index}`} fill={COLORS[index % COLORS.length]} />
@@ -422,9 +423,26 @@ function PieChartCard({
                                     const pct = total > 0 ? Math.round((count / total) * 100) : 0;
                                     return [`${count} (${pct}%)`, item.payload?.name ?? "Count"];
                                 }}
-                                contentStyle={{ borderRadius: "12px", border: "none", boxShadow: "0 10px 15px -3px rgb(0 0 0 / 0.1)" }}
+                                contentStyle={{ borderRadius: "12px", border: "none", boxShadow: "0 10px 15px -3px rgb(0 0 0 / 0.1)", fontSize: 11 }}
                             />
-                            <Legend verticalAlign="bottom" height={compact ? 36 : 28} iconSize={8} wrapperStyle={{ fontSize: 10 }} />
+                            <Legend
+                                verticalAlign="bottom"
+                                layout="horizontal"
+                                align="center"
+                                iconSize={7}
+                                wrapperStyle={{
+                                    fontSize: 8,
+                                    lineHeight: "11px",
+                                    paddingTop: 4,
+                                    maxHeight: compact ? 56 : 48,
+                                    overflowY: "auto",
+                                }}
+                                formatter={(value, entry) => {
+                                    const payload = entry.payload as DistributionSlice | undefined;
+                                    const count = payload?.value ?? 0;
+                                    return legendNameWithPercent(String(value), count, total);
+                                }}
+                            />
                         </PieChart>
                     </ResponsiveContainer>
                 </div>

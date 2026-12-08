@@ -20,6 +20,7 @@ export type FieldRecordsQuery = {
   limit?: number;
   offset?: number;
   all?: boolean;
+  slim?: boolean;
 };
 
 function wardQueryParams(wardFilter: MultiFilterValue): { ward_mode: string; ward_selected: string } {
@@ -50,11 +51,58 @@ export function buildResponsesSearchParams(query: FieldRecordsQuery): URLSearchP
   if (dMax != null) params.set("dur_max", String(dMax));
   if (query.all) {
     params.set("all", "1");
-  } else {
+  }
+  if (query.slim) {
+    params.set("slim", "1");
+  }
+  if (!query.all) {
     params.set("limit", String(query.limit ?? 50));
     params.set("offset", String(query.offset ?? 0));
   }
   return params;
+}
+
+export function normalizePaginatedSurveys(
+  payload: unknown,
+  fallbackLimit = 50,
+  fallbackOffset = 0,
+): PaginatedSurveys {
+  if (Array.isArray(payload)) {
+    const items = payload as SurveyResponseRow[];
+    return {
+      items,
+      total: items.length,
+      limit: items.length || fallbackLimit,
+      offset: fallbackOffset,
+      scoped_total: items.length,
+      unassigned_assembly_count: 0,
+      unassigned_ward_count: 0,
+    };
+  }
+  if (payload && typeof payload === "object") {
+    const p = payload as Record<string, unknown>;
+    const items = Array.isArray(p.items) ? (p.items as SurveyResponseRow[]) : [];
+    return {
+      items,
+      total: typeof p.total === "number" ? p.total : items.length,
+      limit: typeof p.limit === "number" ? p.limit : fallbackLimit,
+      offset: typeof p.offset === "number" ? p.offset : fallbackOffset,
+      scoped_total: typeof p.scoped_total === "number" ? p.scoped_total : items.length,
+      unassigned_assembly_count:
+        typeof p.unassigned_assembly_count === "number" ? p.unassigned_assembly_count : 0,
+      unassigned_ward_count:
+        typeof p.unassigned_ward_count === "number" ? p.unassigned_ward_count : 0,
+    };
+  }
+  return {
+    items: [],
+    total: 0,
+    limit: fallbackLimit,
+    offset: fallbackOffset,
+    scoped_total: 0,
+    unassigned_assembly_count: 0,
+    unassigned_ward_count: 0,
+  };
 }
 
 export async function fetchSurveyResponsesPage(
@@ -62,13 +110,15 @@ export async function fetchSurveyResponsesPage(
   query: FieldRecordsQuery,
 ): Promise<PaginatedSurveys> {
   const params = buildResponsesSearchParams(query);
+  const limit = query.limit ?? 50;
+  const offset = query.offset ?? 0;
   const res = await fetch(`${API_BASE_URL}/api/responses?${params}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
     throw new Error("Failed to fetch responses");
   }
-  return res.json() as Promise<PaginatedSurveys>;
+  return normalizePaginatedSurveys(await res.json(), limit, offset);
 }
 
 export async function fetchAllSurveyResponses(
@@ -77,7 +127,12 @@ export async function fetchAllSurveyResponses(
     wardFilter: { mode: "all", selected: [] },
     reviewFilter: "all",
   },
+  options?: { slim?: boolean },
 ): Promise<SurveyResponseRow[]> {
-  const page = await fetchSurveyResponsesPage(token, { ...query, all: true });
+  const page = await fetchSurveyResponsesPage(token, {
+    ...query,
+    all: true,
+    slim: options?.slim,
+  });
   return page.items;
 }

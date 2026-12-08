@@ -90,7 +90,7 @@ function ResponsesPageInner() {
 
         let cancelled = false;
         setResponsesLoading(true);
-        fetchAllSurveyResponses(token)
+        fetchAllSurveyResponses(token, undefined, { slim: true })
             .then((data) => {
                 if (!cancelled) setResponses(data);
             })
@@ -111,7 +111,7 @@ function ResponsesPageInner() {
         if (!token) return;
         setResponsesLoading(true);
         try {
-            setResponses(await fetchAllSurveyResponses(token));
+            setResponses(await fetchAllSurveyResponses(token, undefined, { slim: true }));
         } finally {
             setResponsesLoading(false);
         }
