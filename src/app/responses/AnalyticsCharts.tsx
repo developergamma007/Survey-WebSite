@@ -10,7 +10,7 @@ import {
 } from "recharts";
 import { Users, Vote, MapPin, Activity, ArrowUpRight, SlidersHorizontal, HelpCircle, Download } from "lucide-react";
 import { downloadSvgChartAsPng } from "@/lib/pieChartExport";
-import { legendNameWithPercent, PIE_LABEL_LINE_PROPS, renderPiePercentLabel } from "@/lib/pieChartLabels";
+import { legendNameWithPercent, pieLabelLine, renderPiePercentLabel } from "@/lib/pieChartLabels";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE_URL } from "@/lib/config";
@@ -77,8 +77,14 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
     useEffect(() => {
         let active = true;
         Promise.all([
-            fetch(`${API_BASE_URL}/api/wards`).then((res) => res.json()),
-            fetch(`${API_BASE_URL}/api/assemblies`).then((res) => res.json()),
+            fetch(`${API_BASE_URL}/api/wards`).then(async (res) => {
+                if (!res.ok) throw new Error(`wards ${res.status}`);
+                return res.json();
+            }),
+            fetch(`${API_BASE_URL}/api/assemblies`).then(async (res) => {
+                if (!res.ok) throw new Error(`assemblies ${res.status}`);
+                return res.json();
+            }),
         ])
             .then(([wardsRaw, assembliesRaw]) => {
                 if (!active) return;
@@ -400,17 +406,17 @@ function PieChartCard({
                     style={{ minHeight: compact ? 208 : 224 }}
                 >
                     <ResponsiveContainer width="100%" height="100%">
-                        <PieChart margin={{ top: 6, right: 12, left: 12, bottom: 2 }}>
+                        <PieChart margin={{ top: 4, right: 32, left: 32, bottom: 4 }}>
                             <Pie
                                 data={data}
                                 cx="50%"
-                                cy="44%"
-                                innerRadius={compact ? 30 : 36}
-                                outerRadius={compact ? 48 : 56}
+                                cy="42%"
+                                innerRadius={compact ? 34 : 40}
+                                outerRadius={compact ? 58 : 68}
                                 paddingAngle={2}
                                 dataKey="value"
                                 nameKey="name"
-                                labelLine={PIE_LABEL_LINE_PROPS}
+                                labelLine={pieLabelLine}
                                 label={renderPiePercentLabel}
                             >
                                 {data.map((entry, index) => (
@@ -429,12 +435,12 @@ function PieChartCard({
                                 verticalAlign="bottom"
                                 layout="horizontal"
                                 align="center"
-                                iconSize={7}
+                                iconSize={10}
                                 wrapperStyle={{
-                                    fontSize: 8,
-                                    lineHeight: "11px",
-                                    paddingTop: 4,
-                                    maxHeight: compact ? 56 : 48,
+                                    fontSize: 11,
+                                    lineHeight: "15px",
+                                    paddingTop: 6,
+                                    maxHeight: compact ? 72 : 64,
                                     overflowY: "auto",
                                 }}
                                 formatter={(value, entry) => {
