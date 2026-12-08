@@ -8,7 +8,8 @@ import {
     Legend,
     ResponsiveContainer,
 } from "recharts";
-import { Users, Vote, MapPin, Activity, ArrowUpRight, SlidersHorizontal, HelpCircle } from "lucide-react";
+import { Users, Vote, MapPin, Activity, ArrowUpRight, SlidersHorizontal, HelpCircle, Download } from "lucide-react";
+import { downloadSvgChartAsPng } from "@/lib/pieChartExport";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE_URL } from "@/lib/config";
@@ -43,6 +44,8 @@ import {
     filterRowsByAssemblySelection,
     filterRowsByWardSelection,
     scopeFilterLabel,
+    MULTI_FILTER_ALL,
+    type MultiFilterValue,
 } from "@/lib/multiScopeFilter";
 
 const COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316"];
@@ -64,8 +67,8 @@ type WardQuestion = { id: number; text: string; options: string };
 
 export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] }) {
     const adminProfile = useAdminDashboardProfile();
-    const [selectedAssemblies, setSelectedAssemblies] = useState<string[]>([]);
-    const [selectedWards, setSelectedWards] = useState<string[]>([]);
+    const [selectedAssemblies, setSelectedAssemblies] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
+    const [selectedWards, setSelectedWards] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
     const [wardQuestions, setWardQuestions] = useState<WardQuestion[]>([]);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
     const [wardToAssembly, setWardToAssembly] = useState<Map<string, string>>(() => new Map());
@@ -108,8 +111,8 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
     useEffect(() => {
         const lockLabel = lockedAssemblyLabel(adminProfile);
         if (lockLabel) {
-            setSelectedAssemblies([lockLabel]);
-            setSelectedWards([]);
+            setSelectedAssemblies({ mode: "partial", selected: [lockLabel] });
+            setSelectedWards(MULTI_FILTER_ALL);
         }
     }, [adminProfile]);
 
@@ -163,14 +166,18 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
     }, [wards, assemblyScopedData, unassignedWardCount]);
 
     const selectedScopeLabel =
-        selectedWards.length > 0
-            ? scopeFilterLabel(selectedWards, "All Wards", wardOptions)
-            : selectedAssemblies.length > 0
-              ? scopeFilterLabel(selectedAssemblies, "All Assemblies", assemblyOptions)
+        selectedWards.mode !== "all"
+            ? scopeFilterLabel(selectedWards, "All Wards/Assembly")
+            : selectedAssemblies.mode !== "all"
+              ? scopeFilterLabel(selectedAssemblies, "All Assemblies")
               : "All Assemblies";
 
     const wardForQuestions =
-        selectedWards.length === 1 && selectedWards[0] !== UNASSIGNED_WARD_SCOPE ? selectedWards[0] : "";
+        selectedWards.mode === "partial" &&
+        selectedWards.selected.length === 1 &&
+        selectedWards.selected[0] !== UNASSIGNED_WARD_SCOPE
+          ? selectedWards.selected[0]
+          : "";
 
     useEffect(() => {
         if (!wardForQuestions) {
@@ -229,6 +236,23 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
     const uniqueSurveyors = new Set(filteredData.map((r) => r.surveyor_name).filter(Boolean)).size;
     const topAnswer = questionCharts[0]?.slices[0]?.name ?? "N/A";
 
+    const downloadAllPieCharts = async () => {
+        const nodes = Array.from(document.querySelectorAll("[data-pie-export]"));
+        let index = 0;
+        for (const el of nodes) {
+            const svg = el.querySelector("svg");
+            if (!svg) continue;
+            const title = el.getAttribute("data-pie-export") || `insight-chart-${index + 1}`;
+            const safe = title.replace(/[^\w.-]+/g, "_").slice(0, 80);
+            try {
+                await downloadSvgChartAsPng(svg, `${safe}.png`);
+            } catch {
+                /* skip failed chart */
+            }
+            index += 1;
+        }
+    };
+
     return (
         <motion.div
             variants={containerVariants}
@@ -262,10 +286,10 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                                   ]
                                 : []),
                         ]}
-                        selection={selectedAssemblies}
+                        value={selectedAssemblies}
                         onChange={(next) => {
                             setSelectedAssemblies(next);
-                            setSelectedWards([]);
+                            setSelectedWards(MULTI_FILTER_ALL);
                         }}
                         allLabel={`All Assemblies (${data.length})`}
                         disabled={isAssemblyScopedAdmin(adminProfile)}
@@ -274,13 +298,21 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                     />
                     <MultiFilterSelect
                         options={wardOptions}
-                        selection={selectedWards}
+                        value={selectedWards}
                         onChange={setSelectedWards}
-                        allLabel={`All Wards (${assemblyScopedData.length})`}
+                        allLabel={`All Wards/Assembly (${assemblyScopedData.length})`}
                         disabled={wardOptions.length === 0}
                         className="w-full min-w-[200px]"
                         searchPlaceholder="Search wards…"
                     />
+                    <button
+                        type="button"
+                        onClick={() => void downloadAllPieCharts()}
+                        className="col-span-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 sm:col-span-2"
+                    >
+                        <Download className="h-3.5 w-3.5" />
+                        Download pie charts (PNG)
+                    </button>
                 </div>
             </motion.div>
 
@@ -292,9 +324,9 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
             </div>
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                <PieChartCard title={`Gender (${selectedScopeLabel})`} data={genderData} icon={<Users className="h-4 w-4 text-emerald-500" />} />
-                <PieChartCard title={`Caste (${selectedScopeLabel})`} data={casteData} icon={<Users className="h-4 w-4 text-violet-500" />} />
-                <PieChartCard title={`Education (${selectedScopeLabel})`} data={educationData} icon={<Users className="h-4 w-4 text-sky-500" />} />
+                <PieChartCard exportSlug={`gender-${selectedScopeLabel}`} title={`Gender (${selectedScopeLabel})`} data={genderData} icon={<Users className="h-4 w-4 text-emerald-500" />} />
+                <PieChartCard exportSlug={`caste-${selectedScopeLabel}`} title={`Caste (${selectedScopeLabel})`} data={casteData} icon={<Users className="h-4 w-4 text-violet-500" />} />
+                <PieChartCard exportSlug={`education-${selectedScopeLabel}`} title={`Education (${selectedScopeLabel})`} data={educationData} icon={<Users className="h-4 w-4 text-sky-500" />} />
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
@@ -321,6 +353,7 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                         {questionCharts.map(({ question, slices }) => (
                             <PieChartCard
                                 key={question.key}
+                                exportSlug={question.label}
                                 title={question.label}
                                 data={slices}
                                 compact
@@ -338,17 +371,20 @@ function PieChartCard({
     data,
     icon,
     compact = false,
+    exportSlug,
 }: {
     title: string;
     data: DistributionSlice[];
     icon?: React.ReactNode;
     compact?: boolean;
+    exportSlug?: string;
 }) {
     const total = data.reduce((sum, item) => sum + item.value, 0);
 
     return (
         <motion.div
             variants={itemVariants}
+            data-pie-export={exportSlug || title}
             className={`rounded-lg bg-white shadow-sm ring-1 ring-gray-100 ${compact ? "p-2.5" : "p-3"}`}
         >
             <div className="mb-2 flex items-start gap-1.5">
@@ -369,6 +405,12 @@ function PieChartCard({
                                 outerRadius={compact ? 52 : 65}
                                 paddingAngle={3}
                                 dataKey="value"
+                                labelLine={false}
+                                label={({ percent }) =>
+                                    typeof percent === "number" && percent >= 0.05
+                                        ? `${Math.round(percent * 100)}%`
+                                        : ""
+                                }
                             >
                                 {data.map((entry, index) => (
                                     <Cell key={`${entry.name}-${index}`} fill={COLORS[index % COLORS.length]} />

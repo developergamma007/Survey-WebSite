@@ -28,6 +28,7 @@ export type SurveyResponseRow = {
   audio_base64?: string | null;
   dynamic_answers: string | null;
   created_at: string;
+  review_status?: string | null;
 };
 
 export type RecordColumn = {
@@ -49,11 +50,14 @@ export const BASE_RECORD_COLUMNS: RecordColumn[] = [
   { key: "submission_date", label: "Submission Date" },
   { key: "survey_start", label: "Survey Start Time" },
   { key: "survey_end", label: "Survey End Time" },
+  { key: "survey_duration", label: "Survey Duration" },
+  { key: "assembly_col", label: "Assembly" },
+  { key: "polling_station", label: "Polling Station (Booth)" },
   { key: "audio", label: "Survey audio" },
   { key: "geotag", label: "Geotag" },
   { key: "team_code", label: "Team Code" },
   { key: "voter_of_constituency", label: "Voter of Constituency" },
-  { key: "village", label: "Village / Ward" },
+  { key: "village", label: "Assembly / Ward" },
   { key: "name", label: "Name" },
   { key: "mobile", label: "Mobile" },
   { key: "gender", label: "Gender" },
@@ -64,7 +68,6 @@ export const BASE_RECORD_COLUMNS: RecordColumn[] = [
   { key: "caste_list", label: "Caste" },
   { key: "job_type", label: "Occupation" },
   { key: "current_address", label: "Current Address" },
-  { key: "polling_station", label: "Polling Station" },
 ];
 
 const STATIC_FIELD_SOURCES: Record<string, (row: SurveyResponseRow) => string> = {
@@ -73,7 +76,9 @@ const STATIC_FIELD_SOURCES: Record<string, (row: SurveyResponseRow) => string> =
   submission_date: (row) => formatDate(row.created_at),
   team_code: (row) => row.surveyor_mobile ?? "",
   voter_of_constituency: (row) => row.assembly ?? "",
+  assembly_col: (row) => row.assembly ?? "",
   village: (row) => row.gba_ward ?? "",
+  survey_duration: (row) => formatSurveyDuration(row),
   name: (row) => row.interviewer_name ?? "",
   mobile: (row) => row.interviewer_mobile ?? "",
   gender: (row) => row.interviewer_gender ?? "",
@@ -96,6 +101,29 @@ function formatDate(value: string): string {
   } catch {
     return value;
   }
+}
+
+function formatSurveyDuration(row: SurveyResponseRow): string {
+  const dynamic = parseDynamicAnswers(row.dynamic_answers);
+  const start = dynamic[SURVEY_META_KEYS.startedAt];
+  const end = dynamic[SURVEY_META_KEYS.endedAt];
+  if (!start || !end) return "";
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function surveyDurationSeconds(row: SurveyResponseRow): number | null {
+  const dynamic = parseDynamicAnswers(row.dynamic_answers);
+  const start = dynamic[SURVEY_META_KEYS.startedAt];
+  const end = dynamic[SURVEY_META_KEYS.endedAt];
+  if (!start || !end) return null;
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return ms / 1000;
 }
 
 function formatDateTime(value: string | undefined): string {

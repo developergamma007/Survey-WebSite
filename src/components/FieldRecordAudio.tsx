@@ -191,15 +191,22 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
           aria-valuemax={duration}
           aria-valuenow={current}
           aria-label="Audio position"
-          onMouseDown={(e) => {
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => {
+            e.preventDefault();
             draggingRef.current = true;
+            (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
             seekFromClientX(e.clientX);
           }}
-          onTouchStart={(e) => {
-            draggingRef.current = true;
-            if (e.touches[0]) seekFromClientX(e.touches[0].clientX);
+          onPointerMove={(e) => {
+            if (!draggingRef.current) return;
+            e.preventDefault();
+            seekFromClientX(e.clientX);
           }}
-          onClick={(e) => seekFromClientX(e.clientX)}
+          onPointerUp={(e) => {
+            draggingRef.current = false;
+            (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+          }}
         >
           <div className="ps-audio-track-fill" style={{ width: `${progress}%` }} />
           <div className="ps-audio-track-thumb" style={{ left: `${progress}%` }} />

@@ -9,6 +9,10 @@ export type SurveyorProfile = {
   assembly_scope_no?: number | null;
   assembly_scope_name?: string | null;
   is_platform_admin?: boolean;
+  admin_role?: string;
+  assembly_scope_nos?: number[];
+  is_field_supervisor?: boolean;
+  field_record_view_mode?: string;
 };
 
 const TOKEN_KEY = "token";

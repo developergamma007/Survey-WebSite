@@ -26,9 +26,12 @@ import {
   UNASSIGNED_WARD_SCOPE,
   filterRowsByAssemblySelection,
   filterRowsByWardSelection,
+  MULTI_FILTER_ALL,
+  type MultiFilterValue,
 } from "@/lib/multiScopeFilter";
+import { canDownloadVolunteerCsv } from "@/lib/adminUsers";
 
-type AnalysisView = "surveyor" | "ward";
+type AnalysisView = "surveyor" | "ward" | "date" | "booth";
 type DisplayMode = "table" | "map";
 type SortOption = "name" | "responses" | "latest";
 
@@ -38,6 +41,8 @@ type AggregateRow = {
   mobile: string;
   assembly: string;
   ward: string;
+  boothLabel: string;
+  surveyorList: string;
   responses: number;
   surveyors: number;
   gpsTagged: number;
@@ -69,6 +74,37 @@ function formatDate(value: string | null) {
   return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
 }
 
+function istDayKey(iso: string): string {
+  const date = new Date(iso);
+  return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function formatIstDay(dayKey: string) {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function surveyorLabel(name: string, mobile: string) {
+  const team = mobile && mobile !== "-" ? mobile : "—";
+  return `${name} (${team})`;
+}
+
+function distinctSurveyorsList(points: SurveyResponseRow[]): string {
+  const map = new Map<string, string>();
+  points.forEach((row) => {
+    const name = normalise(row.surveyor_name, "Unassigned surveyor");
+    const mobile = normalise(row.surveyor_mobile, "-");
+    map.set(`${name}::${mobile}`, surveyorLabel(name, mobile));
+  });
+  return Array.from(map.values()).join(", ");
+}
+
 function formatCoordinate(value: number | null) {
   return typeof value === "number" ? value.toFixed(5) : "-";
 }
@@ -86,6 +122,8 @@ function createSurveyorRows(rows: SurveyResponseRow[]): AggregateRow[] {
       mobile,
       assembly: "",
       ward: "",
+      boothLabel: "",
+      surveyorList: "",
       responses: 0,
       surveyors: 1,
       gpsTagged: 0,
@@ -121,6 +159,8 @@ function createWardRows(rows: SurveyResponseRow[]): AggregateRow[] {
       mobile: "",
       assembly,
       ward,
+      boothLabel: "",
+      surveyorList: "",
       responses: 0,
       surveyors: 0,
       gpsTagged: 0,
@@ -148,6 +188,90 @@ function createWardRows(rows: SurveyResponseRow[]): AggregateRow[] {
   }));
 }
 
+function createDateRows(rows: SurveyResponseRow[]): AggregateRow[] {
+  const aggregated = new Map<string, AggregateRow>();
+  rows.forEach((row) => {
+    const day = istDayKey(row.created_at);
+    const id = day;
+    const current = aggregated.get(id) ?? {
+      id,
+      name: formatIstDay(day),
+      mobile: "",
+      assembly: "",
+      ward: "",
+      boothLabel: "",
+      surveyorList: "",
+      responses: 0,
+      surveyors: 0,
+      gpsTagged: 0,
+      male: 0,
+      female: 0,
+      other: 0,
+      latest: null,
+      points: [],
+    };
+    current.responses += 1;
+    current.gpsTagged += Number(isLocationCaptured(row));
+    incrementGender(current, row.interviewer_gender);
+    current.points.push(row);
+    if (!current.latest || new Date(row.created_at).getTime() > new Date(current.latest).getTime()) {
+      current.latest = row.created_at;
+    }
+    aggregated.set(id, current);
+  });
+  return Array.from(aggregated.values()).map((row) => ({
+    ...row,
+    surveyors: new Set(
+      row.points.map((point) => `${normalise(point.surveyor_name, "Unassigned surveyor")}::${normalise(point.surveyor_mobile, "-")}`),
+    ).size,
+  }));
+}
+
+function createBoothRows(rows: SurveyResponseRow[]): AggregateRow[] {
+  const aggregated = new Map<string, AggregateRow>();
+  rows.forEach((row) => {
+    const assembly = normalise(row.assembly, "Unassigned assembly");
+    const ward = normalise(row.gba_ward, "Unassigned ward");
+    const boothNo = normalise(row.polling_station_number, "");
+    const boothName = normalise(row.polling_station_name, "");
+    const boothLabel =
+      boothNo && boothName ? `${boothNo} - ${boothName}` : boothNo || boothName || "Unknown booth";
+    const id = `${assembly}::${ward}::${boothNo}::${boothName}`;
+    const current = aggregated.get(id) ?? {
+      id,
+      name: boothLabel,
+      mobile: "",
+      assembly,
+      ward,
+      boothLabel,
+      surveyorList: "",
+      responses: 0,
+      surveyors: 0,
+      gpsTagged: 0,
+      male: 0,
+      female: 0,
+      other: 0,
+      latest: null,
+      points: [],
+    };
+    current.responses += 1;
+    current.gpsTagged += Number(isLocationCaptured(row));
+    incrementGender(current, row.interviewer_gender);
+    current.points.push(row);
+    if (!current.latest || new Date(row.created_at).getTime() > new Date(current.latest).getTime()) {
+      current.latest = row.created_at;
+    }
+    aggregated.set(id, current);
+  });
+  return Array.from(aggregated.values()).map((row) => ({
+    ...row,
+    surveyorList: distinctSurveyorsList(row.points),
+    surveyors: new Set(
+      row.points.map((point) => `${normalise(point.surveyor_name, "Unassigned surveyor")}::${normalise(point.surveyor_mobile, "-")}`),
+    ).size,
+  }));
+}
+
 function csvEscape(value: string | number) {
   const text = String(value);
   return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
@@ -155,8 +279,8 @@ function csvEscape(value: string | number) {
 
 export default function VolunteerAnalysisTab({ responses }: { responses: SurveyResponseRow[] }) {
   const adminProfile = useAdminDashboardProfile();
-  const [selectedAssemblies, setSelectedAssemblies] = useState<string[]>([]);
-  const [selectedWards, setSelectedWards] = useState<string[]>([]);
+  const [selectedAssemblies, setSelectedAssemblies] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
+  const [selectedWards, setSelectedWards] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
   const [view, setView] = useState<AnalysisView>("surveyor");
   const [sort, setSort] = useState<SortOption>("responses");
   const [mode, setMode] = useState<DisplayMode>("table");
@@ -200,8 +324,8 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   useEffect(() => {
     const lockLabel = lockedAssemblyLabel(adminProfile);
     if (lockLabel) {
-      setSelectedAssemblies([lockLabel]);
-      setSelectedWards([]);
+      setSelectedAssemblies({ mode: "partial", selected: [lockLabel] });
+      setSelectedWards(MULTI_FILTER_ALL);
     }
   }, [adminProfile]);
   const unassignedAssemblyCount = useMemo(
@@ -249,7 +373,14 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
       ...row,
       assembly: assemblyForRow(row) || row.assembly,
     }));
-    const values = view === "surveyor" ? createSurveyorRows(enriched) : createWardRows(enriched);
+    const values =
+      view === "surveyor"
+        ? createSurveyorRows(enriched)
+        : view === "ward"
+          ? createWardRows(enriched)
+          : view === "date"
+            ? createDateRows(enriched)
+            : createBoothRows(enriched);
     return values.sort((a, b) => {
       if (sort === "name") return a.name.localeCompare(b.name);
       if (sort === "latest") return new Date(b.latest || 0).getTime() - new Date(a.latest || 0).getTime();
@@ -279,13 +410,50 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   }), [filteredResponses, gpsPoints]);
 
   const downloadCsv = () => {
-    const heading = view === "surveyor"
-      ? ["Surveyor", "Mobile", "Responses", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
-      : ["Assembly", "Ward", "Responses", "Surveyors", "GPS Tagged", "Male", "Female", "Other", "Latest survey"];
-    const data = rows.map((row) => view === "surveyor"
-      ? [row.name, row.mobile, row.responses, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)]
-      : [row.assembly, row.ward, row.responses, row.surveyors, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)]
-    );
+    const heading =
+      view === "surveyor"
+        ? ["Surveyor", "Mobile", "Responses", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
+        : view === "ward"
+          ? ["Assembly", "Ward", "Responses", "Surveyors", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
+          : view === "date"
+            ? ["Date", "Responses", "Surveyors", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
+            : [
+                "Assembly",
+                "Ward",
+                "Polling Station",
+                "Responses",
+                "Surveyors",
+                "Surveyor names",
+                "GPS Tagged",
+                "Male",
+                "Female",
+                "Other",
+                "Latest survey",
+              ];
+    const data = rows.map((row) => {
+      if (view === "surveyor") {
+        return [row.name, row.mobile, row.responses, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)];
+      }
+      if (view === "ward") {
+        return [row.assembly, row.ward, row.responses, row.surveyors, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)];
+      }
+      if (view === "date") {
+        return [row.name, row.responses, row.surveyors, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)];
+      }
+      return [
+        row.assembly,
+        row.ward,
+        row.boothLabel,
+        row.responses,
+        row.surveyors,
+        row.surveyorList,
+        row.gpsTagged,
+        row.male,
+        row.female,
+        row.other,
+        formatDate(row.latest),
+      ];
+    });
     const csv = [heading, ...data].map((line) => line.map(csvEscape).join(",")).join("\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -307,14 +475,19 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
               </div>
             </div>
           </div>
-          <button onClick={downloadCsv} className="inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100">
-            <Download className="h-3.5 w-3.5" /> Download CSV
-          </button>
+          {canDownloadVolunteerCsv(adminProfile) ? (
+            <button
+              onClick={downloadCsv}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              <Download className="h-3.5 w-3.5" /> Download CSV
+            </button>
+          ) : null}
         </div>
 
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold text-slate-500">Assembly</span>
+            <span className="mb-1 block text-[11px] font-semibold text-slate-500">Ward/Assembly</span>
             <MultiFilterSelect
               options={[
                 ...assemblyOptions,
@@ -322,10 +495,10 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
                   ? [{ value: UNASSIGNED_ASSEMBLY_SCOPE, label: `Unassigned Assembly (${unassignedAssemblyCount})` }]
                   : []),
               ]}
-              selection={selectedAssemblies}
+              value={selectedAssemblies}
               onChange={(next) => {
                 setSelectedAssemblies(next);
-                setSelectedWards([]);
+                setSelectedWards(MULTI_FILTER_ALL);
               }}
               allLabel={`All Assemblies (${responses.length})`}
               disabled={isAssemblyScopedAdmin(adminProfile)}
@@ -334,10 +507,10 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold text-slate-500">Ward</span>
+            <span className="mb-1 block text-[11px] font-semibold text-slate-500">Ward/Assembly</span>
             <MultiFilterSelect
               options={wardOptions}
-              selection={selectedWards}
+              value={selectedWards}
               onChange={setSelectedWards}
               allLabel={`All Wards (${scopedByAssembly.length})`}
               disabled={wardOptions.length === 0}
@@ -348,6 +521,8 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
           <FilterSelect label="View" value={view} onChange={(value) => setView(value as AnalysisView)}>
             <option value="surveyor">Surveyor wise</option>
             <option value="ward">Ward wise</option>
+            <option value="date">Date wise</option>
+            <option value="booth">Booth wise</option>
           </FilterSelect>
           <FilterSelect label="Sort by" value={sort} onChange={(value) => setSort(value as SortOption)}>
             <option value="responses">Most responses</option>
@@ -375,21 +550,70 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
             <table className="min-w-full text-left text-xs">
               <thead className="bg-gradient-to-r from-indigo-700 to-blue-600 text-white">
                 <tr>
-                  {view === "surveyor" ? <><Header>Surveyor</Header><Header>Mobile</Header></> : <><Header>Assembly</Header><Header>Ward</Header></>}
+                  {view === "surveyor" ? (
+                    <>
+                      <Header>Surveyor</Header>
+                      <Header>Mobile</Header>
+                    </>
+                  ) : view === "date" ? (
+                    <Header>Date</Header>
+                  ) : view === "booth" ? (
+                    <>
+                      <Header>Assembly</Header>
+                      <Header>Ward</Header>
+                      <Header>Polling Station</Header>
+                    </>
+                  ) : (
+                    <>
+                      <Header>Assembly</Header>
+                      <Header>Ward</Header>
+                    </>
+                  )}
                   <Header>Responses</Header>
-                  {view === "ward" && <Header>Surveyors</Header>}
+                  {(view === "ward" || view === "date" || view === "booth") && <Header>Surveyors</Header>}
+                  {view === "booth" && <Header>Surveyor names</Header>}
                   <Header>GPS</Header><Header>Male</Header><Header>Female</Header><Header>Other</Header><Header>Latest survey</Header>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {rows.map((row) => <tr key={row.id} className="hover:bg-slate-50">
-                  {view === "surveyor" ? <><Cell strong>{row.name}</Cell><Cell>{row.mobile}</Cell></> : <><Cell>{row.assembly}</Cell><Cell strong>{row.ward}</Cell></>}
+                  {view === "surveyor" ? (
+                    <>
+                      <Cell strong>{row.name}</Cell>
+                      <Cell>{row.mobile}</Cell>
+                    </>
+                  ) : view === "date" ? (
+                    <Cell strong>{row.name}</Cell>
+                  ) : view === "booth" ? (
+                    <>
+                      <Cell>{row.assembly}</Cell>
+                      <Cell>{row.ward}</Cell>
+                      <Cell strong>{row.boothLabel}</Cell>
+                    </>
+                  ) : (
+                    <>
+                      <Cell>{row.assembly}</Cell>
+                      <Cell strong>{row.ward}</Cell>
+                    </>
+                  )}
                   <Cell strong>{row.responses}</Cell>
-                  {view === "ward" && <Cell>{row.surveyors}</Cell>}
+                  {(view === "ward" || view === "date" || view === "booth") && <Cell>{row.surveyors}</Cell>}
+                  {view === "booth" && <Cell>{row.surveyorList || "—"}</Cell>}
                   <Cell><span className="rounded-full bg-emerald-50 px-2 py-1 font-semibold text-emerald-700">{row.gpsTagged}</span></Cell>
                   <Cell>{row.male}</Cell><Cell>{row.female}</Cell><Cell>{row.other}</Cell><Cell>{formatDate(row.latest)}</Cell>
                 </tr>)}
-                {!rows.length && <tr><td colSpan={view === "surveyor" ? 9 : 10} className="px-4 py-10 text-center text-slate-500">No survey activity matches this selection.</td></tr>}
+                {!rows.length && (
+                  <tr>
+                    <td
+                      colSpan={
+                        view === "surveyor" ? 9 : view === "date" ? 9 : view === "booth" ? 12 : 10
+                      }
+                      className="px-4 py-10 text-center text-slate-500"
+                    >
+                      No survey activity matches this selection.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

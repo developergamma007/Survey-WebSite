@@ -4,23 +4,27 @@ import { useMemo } from "react";
 import {
   FIELD_RECORDS_UNASSIGNED_ASSEMBLY,
   FIELD_RECORDS_UNASSIGNED_WARD,
+  singleFieldRecordsRealWardFromValue,
 } from "@/lib/fieldRecordsFilter";
 import MultiFilterSelect, { type MultiFilterOption } from "./MultiFilterSelect";
+import type { MultiFilterValue } from "@/lib/multiScopeFilter";
 
 type Ward = { id: number; ward_name_en: string };
 
 type Props = {
   wards: Ward[];
-  selection: string[];
-  onChange: (selection: string[]) => void;
+  value: MultiFilterValue;
+  onChange: (value: MultiFilterValue) => void;
   unassignedAssemblyCount?: number;
   unassignedWardCount?: number;
   totalCount?: number;
 };
 
+export { singleFieldRecordsRealWardFromValue };
+
 export default function WardFilterSelect({
   wards,
-  selection,
+  value,
   onChange,
   unassignedAssemblyCount = 0,
   unassignedWardCount = 0,
@@ -46,13 +50,12 @@ export default function WardFilterSelect({
     return items;
   }, [wards, unassignedAssemblyCount, unassignedWardCount]);
 
-  const allLabel =
-    totalCount != null ? `All Wards (${totalCount})` : "All Wards";
+  const allLabel = totalCount != null ? `All Wards/Assembly (${totalCount})` : "All Wards/Assembly";
 
   return (
     <MultiFilterSelect
       options={options}
-      selection={selection}
+      value={value}
       onChange={onChange}
       allLabel={allLabel}
       searchPlaceholder="Search wards…"

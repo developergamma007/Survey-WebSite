@@ -6,10 +6,12 @@ import { Check, ChevronDown, Minus, Search } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import {
+  MULTI_FILTER_ALL,
   multiFilterTriggerLabel,
   optionAppearsSelected,
   toggleMultiAll,
   toggleMultiOption,
+  type MultiFilterValue,
 } from "@/lib/multiScopeFilter";
 
 function cn(...inputs: ClassValue[]) {
@@ -23,8 +25,8 @@ export type MultiFilterOption = {
 
 type Props = {
   options: MultiFilterOption[];
-  selection: string[];
-  onChange: (selection: string[]) => void;
+  value: MultiFilterValue;
+  onChange: (value: MultiFilterValue) => void;
   allLabel: string;
   disabled?: boolean;
   className?: string;
@@ -37,7 +39,7 @@ const MENU_MAX_HEIGHT = 320;
 
 export default function MultiFilterSelect({
   options,
-  selection,
+  value,
   onChange,
   allLabel,
   disabled = false,
@@ -52,10 +54,10 @@ export default function MultiFilterSelect({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const allValues = useMemo(() => options.map((o) => o.value), [options]);
-  const allChecked = selection.length === 0;
-  const partiallyChecked = selection.length > 0 && selection.length < allValues.length;
+  const allChecked = value.mode === "all";
+  const partiallyChecked = value.mode === "partial" && value.selected.length > 0;
 
-  const triggerLabel = multiFilterTriggerLabel(selection, allLabel, options);
+  const triggerLabel = multiFilterTriggerLabel(value, allLabel, options);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -66,18 +68,11 @@ export default function MultiFilterSelect({
   const updateMenuPosition = () => {
     const trigger = triggerRef.current;
     if (!trigger) return;
-
     const rect = trigger.getBoundingClientRect();
     const width = Math.min(MENU_WIDTH, window.innerWidth - 16);
-    let left = rect.left;
-    if (left + width > window.innerWidth - 8) {
-      left = window.innerWidth - width - 8;
-    }
-    left = Math.max(8, left);
-
+    let left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const openUp = spaceBelow < 220 && rect.top > spaceBelow;
-
     setMenuStyle({
       position: "fixed",
       left,
@@ -104,9 +99,7 @@ export default function MultiFilterSelect({
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) {
-        return;
-      }
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setOpen(false);
     };
     document.addEventListener("mousedown", onDocClick);
@@ -131,42 +124,43 @@ export default function MultiFilterSelect({
       <div className="ps-ward-filter-list custom-scrollbar">
         <button
           type="button"
-          role="option"
-          aria-selected={allChecked}
           className={cn("ps-ward-filter-option", allChecked && "is-selected")}
-          onClick={() => onChange(toggleMultiAll(selection, allValues))}
+          onClick={() => onChange(toggleMultiAll(value, allValues))}
         >
           <span className="flex items-center gap-2">
             <span className="ps-multi-filter-checkbox" aria-hidden>
-              {partiallyChecked ? <Minus size={12} /> : allChecked ? <Check size={12} /> : null}
+              {value.mode === "none" ? null : partiallyChecked ? <Minus size={12} /> : allChecked ? <Check size={12} /> : null}
             </span>
             <span>{allLabel}</span>
           </span>
           {allChecked ? <Check size={14} className="text-indigo-600" /> : null}
         </button>
+        <button
+          type="button"
+          className={cn("ps-ward-filter-option", value.mode === "none" && "is-selected")}
+          onClick={() => onChange({ mode: "none", selected: [] })}
+        >
+          <span className="flex items-center gap-2">
+            <span className="ps-multi-filter-checkbox">{value.mode === "none" ? <Check size={12} /> : null}</span>
+            <span>Unselect all</span>
+          </span>
+        </button>
         {filtered.map((option) => {
-          const checked = optionAppearsSelected(selection, option.value);
+          const checked = optionAppearsSelected(value, option.value, allValues);
           return (
             <button
               key={option.value}
               type="button"
-              role="option"
-              aria-selected={checked}
               className={cn("ps-ward-filter-option", checked && "is-selected")}
-              onClick={() => onChange(toggleMultiOption(selection, option.value, allValues))}
+              onClick={() => onChange(toggleMultiOption(value, option.value, allValues))}
             >
               <span className="flex min-w-0 items-center gap-2">
-                <span className="ps-multi-filter-checkbox" aria-hidden>
-                  {checked ? <Check size={12} /> : null}
-                </span>
+                <span className="ps-multi-filter-checkbox">{checked ? <Check size={12} /> : null}</span>
                 <span className="truncate">{option.label}</span>
               </span>
             </button>
           );
         })}
-        {filtered.length === 0 ? (
-          <p className="ps-ward-filter-empty">No matches.</p>
-        ) : null}
       </div>
     </div>
   ) : null;
@@ -178,14 +172,12 @@ export default function MultiFilterSelect({
         type="button"
         className="ps-ward-filter-trigger"
         aria-expanded={open}
-        aria-haspopup="listbox"
         disabled={disabled}
         onClick={() => !disabled && setOpen((v) => !v)}
       >
         <span className="truncate">{triggerLabel}</span>
         <ChevronDown size={14} className={cn("shrink-0 transition-transform", open && "rotate-180")} />
       </button>
-
       {typeof document !== "undefined" && menu ? createPortal(menu, document.body) : null}
     </div>
   );

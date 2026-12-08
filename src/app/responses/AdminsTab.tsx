@@ -20,6 +20,8 @@ type SurveyAdminRow = {
   disabled: boolean;
   assembly_no: number | null;
   assembly_name: string | null;
+  assembly_nos?: number[];
+  admin_role?: string;
   is_protected: boolean;
 };
 
@@ -248,6 +250,9 @@ export default function AdminsTab() {
                   <div className="ps-manage-admins-card-top">
                     <span className="ps-manage-admins-name">{row.display_name}</span>
                     <span className="ps-manage-admins-badge">{row.assembly_name || "All assemblies"}</span>
+                    {row.admin_role === "field_supervisor" ? (
+                      <span className="ps-manage-admins-badge">Field supervisor</span>
+                    ) : null}
                     <span
                       className={
                         blocked ? "ps-manage-admins-badge is-blocked" : "ps-manage-admins-badge is-active"

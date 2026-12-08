@@ -1,4 +1,5 @@
 import type { SurveyResponseRow } from "@/lib/surveyFieldKeys";
+import type { MultiFilterValue } from "@/lib/multiScopeFilter";
 
 /** Ward filter sentinel values (not real ward_name_en). */
 export const FIELD_RECORDS_UNASSIGNED_ASSEMBLY = "__unassigned_assembly__";
@@ -49,6 +50,11 @@ export function filterFieldRecordsByWards(
 export function singleFieldRecordsRealWard(selection: string[]): string | null {
   const real = selection.filter(isFieldRecordsRealWard);
   return real.length === 1 ? real[0] : null;
+}
+
+export function singleFieldRecordsRealWardFromValue(value: MultiFilterValue): string | null {
+  if (value.mode !== "partial" || value.selected.length !== 1) return null;
+  return isFieldRecordsRealWard(value.selected[0]) ? value.selected[0] : null;
 }
 
 export function countUnassignedAssembly(responses: SurveyResponseRow[]): number {

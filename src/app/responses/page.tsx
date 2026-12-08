@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LogOut, LayoutDashboard, List, Activity, Vote, Settings2, Users, BarChart3, Shield } from "lucide-react";
 import AdminsTab from "./AdminsTab";
@@ -97,6 +97,15 @@ function ResponsesPageInner() {
 
         fetchResponses();
     }, [router]);
+
+    const refreshResponses = useCallback(async () => {
+        const token = localStorage.getItem("token");
+        if (!token) return;
+        const res = await fetch(`${API_BASE_URL}/api/responses`, {
+            headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) setResponses(await res.json());
+    }, []);
 
     const handleLogout = () => {
         clearSurveyorSession();
@@ -250,7 +259,7 @@ function ResponsesPageInner() {
                                 {activeTab === 'analytics' ? (
                                     <AnalyticsCharts data={responses} />
                                 ) : activeTab === 'list' ? (
-                                    <FieldRecordsTable responses={responses} />
+                                    <FieldRecordsTable responses={responses} onRefresh={refreshResponses} />
                                 ) : activeTab === 'questions' ? (
                                     <WardManagementTab responses={responses} />
                                 ) : activeTab === 'users' ? (

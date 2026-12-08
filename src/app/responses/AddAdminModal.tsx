@@ -27,13 +27,15 @@ export default function AddAdminModal({
   const [mobile, setMobile] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [assemblyNo, setAssemblyNo] = useState(defaultAssemblyNo);
+  const [assemblyNos, setAssemblyNos] = useState<number[]>([]);
+  const [adminRole, setAdminRole] = useState<"assembly_admin" | "field_supervisor">("assembly_admin");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setAssemblyNo(defaultAssemblyNo);
+      setAssemblyNos(defaultAssemblyNo ? [Number(defaultAssemblyNo)] : []);
+      setAdminRole("assembly_admin");
       setError(null);
     }
   }, [open, defaultAssemblyNo]);
@@ -61,7 +63,8 @@ export default function AddAdminModal({
           mobile: mobile.trim(),
           username: username.trim().toLowerCase(),
           password,
-          assembly_no: assemblyNo ? Number(assemblyNo) : null,
+          assembly_nos: assemblyNos,
+          admin_role: adminRole,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -136,16 +139,40 @@ export default function AddAdminModal({
             />
           </label>
           <label className="ps-admin-modal-field">
-            <span>Assembly scope</span>
-            <select value={assemblyNo} onChange={(e) => setAssemblyNo(e.target.value)} disabled={scopeLocked}>
-              <option value="">All assemblies</option>
-              {assemblies.map((a) => (
-                <option key={a.assembly_no} value={a.assembly_no}>
-                  {a.assembly_name_en || `Assembly ${a.assembly_no}`} ({a.assembly_no})
-                </option>
-              ))}
+            <span>Role</span>
+            <select
+              value={adminRole}
+              onChange={(e) => setAdminRole(e.target.value as "assembly_admin" | "field_supervisor")}
+            >
+              <option value="assembly_admin">Assembly admin</option>
+              <option value="field_supervisor">Field supervisor</option>
             </select>
           </label>
+          <fieldset className="ps-admin-modal-field" disabled={scopeLocked}>
+            <legend className="text-xs font-semibold text-slate-600">Assembly scopes</legend>
+            <div className="flex flex-wrap gap-2 pt-2">
+              {assemblies.map((a) => {
+                const checked = assemblyNos.includes(a.assembly_no);
+                return (
+                  <label key={a.assembly_no} className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setAssemblyNos((prev) =>
+                          checked ? prev.filter((n) => n !== a.assembly_no) : [...prev, a.assembly_no],
+                        );
+                      }}
+                    />
+                    {a.assembly_name_en || `Assembly ${a.assembly_no}`} ({a.assembly_no})
+                  </label>
+                );
+              })}
+            </div>
+            {!scopeLocked && assemblyNos.length === 0 ? (
+              <p className="text-[10px] text-slate-500 pt-1">Leave all unchecked only for platform-wide admins.</p>
+            ) : null}
+          </fieldset>
           {error ? <p className="ps-admin-modal-error">{error}</p> : null}
         </div>
 
