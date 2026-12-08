@@ -1,4 +1,9 @@
+import type { ReactElement } from "react";
 import type { PieLabelRenderProps } from "recharts";
+
+type PieCustomLabelLineProps = PieLabelRenderProps & {
+  points?: { x: number; y: number }[];
+};
 
 const RADIAN = Math.PI / 180;
 
@@ -39,12 +44,24 @@ export const PIE_LABEL_LINE_PROPS = {
 } as const;
 
 /** Only draw leader lines when the matching % label is shown (avoids orphan lines). */
-export function pieLabelLine(props: PieLabelRenderProps) {
+export function pieLabelLine(props: PieCustomLabelLineProps): ReactElement<SVGElement> {
   const percent = props.percent;
   if (typeof percent !== "number" || percent < MIN_PIE_LABEL_PERCENT) {
-    return false;
+    return <g />;
   }
-  return PIE_LABEL_LINE_PROPS;
+  const [from, to] = props.points ?? [];
+  if (!from || !to) {
+    return <g />;
+  }
+  return (
+    <polyline
+      points={`${from.x},${from.y} ${to.x},${to.y}`}
+      fill="none"
+      stroke={PIE_LABEL_LINE_PROPS.stroke}
+      strokeWidth={PIE_LABEL_LINE_PROPS.strokeWidth}
+      strokeDasharray={PIE_LABEL_LINE_PROPS.strokeDasharray}
+    />
+  );
 }
 
 export function legendNameWithPercent(name: string, value: number, total: number): string {
