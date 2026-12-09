@@ -267,7 +267,8 @@ export function Home() {
     ],
   );
 
-  const preStartBlockError = wardScopeError || boothScopeError || wardResolveError;
+  const preStartBlockError = wardScopeError || wardResolveError;
+  const submitBlockError = wardScopeError || boothScopeError || wardResolveError;
 
   useEffect(() => {
     if (!linkedWardName) {
@@ -795,7 +796,7 @@ export function Home() {
       setSubmitMessage(mobileErr);
       return;
     }
-    const scopeErr = validateSurveyorWardScope(form, { wardFieldEnabled: sf.ward ?? true });
+    const scopeErr = validateSurveyorWardScope(form, { wardFieldEnabled: showLockedWardScope });
     const boothErr = validateSurveyorBoothScope(form, {
       pollingStationEnabled: sf.pollingStation ?? true,
       boothsAvailable: booths.length,
@@ -1022,40 +1023,6 @@ export function Home() {
     </>
   ) : null;
 
-  const pollingStationPreStart =
-    (sf.pollingStation ?? true) && !useManualBooth ? (
-      <CustomDropdown
-        label="Polling Station"
-        placeholder={
-          boothsLoading
-            ? "Loading booths…"
-            : form.gbaWardId
-              ? "Search booth number or name…"
-              : wardsLoading
-                ? "Loading ward…"
-                : "Select ward first"
-        }
-        options={booths.map((booth) => boothToDropdownOption(booth))}
-        value={form.pollingStationId}
-        disabled={!form.gbaWardId || boothsLoading || !!wardResolveError}
-        onChange={selectPollingBooth}
-        searchPlaceholder="Booth number or name…"
-      />
-    ) : (sf.pollingStation ?? true) && useManualBooth ? (
-      <div className="space-y-1">
-        <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Polling Station</label>
-        <input
-          value={form.pollingStationName}
-          onChange={(e) => {
-            updateField("pollingStationName", e.target.value);
-            updateField("pollingStationNumber", "");
-          }}
-          placeholder="Enter polling station (no booths imported yet)"
-          className="w-full bg-white px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900"
-        />
-      </div>
-    ) : null;
-
   return (
     <div className="survey-page px-2 sm:px-6 lg:px-8">
       <div className="survey-card">
@@ -1102,7 +1069,6 @@ export function Home() {
             <div className="survey-hero">
               <div className="w-full max-w-md mx-auto mb-6 space-y-3 text-left">
                 {lockedWardScopeFields}
-                {pollingStationPreStart}
                 {preStartBlockError ? (
                   <p className="text-xs font-semibold text-red-600 ml-1">{preStartBlockError}</p>
                 ) : null}
@@ -1122,7 +1088,7 @@ export function Home() {
                 <button
                   type="button"
                   onClick={handleStartSurvey}
-                  disabled={!!preStartBlockError || boothsLoading}
+                  disabled={!!preStartBlockError}
                   className="survey-start-btn disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Start<br />Survey
@@ -1133,7 +1099,7 @@ export function Home() {
               </p>
               <p className="survey-hero-title survey-entry-count-followup">Ready to collect data?</p>
               <p className="survey-hero-sub">
-                Select your polling station, then start. GPS location is captured when you begin.
+                Confirm assembly and ward, then start. Choose your polling station in the form below. GPS and audio begin when you tap Start.
               </p>
             </div>
           ) : (
@@ -1547,7 +1513,7 @@ export function Home() {
                   )}
                   <button
                     type="submit"
-                    disabled={submitting || !!boothScopeError}
+                    disabled={submitting || !!submitBlockError}
                     className="survey-submit-btn disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {submitting ? "SUBMITTING..." : "COMPLETE SURVEY"}
