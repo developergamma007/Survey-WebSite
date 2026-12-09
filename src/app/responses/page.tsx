@@ -18,7 +18,7 @@ import { fetchAllSurveyResponses } from "@/lib/responsesApi";
 import { clearSurveyorSession, fetchSurveyorProfile, saveCachedProfile, type SurveyorProfile } from "@/lib/surveyorSession";
 import { AdminDashboardProvider } from "./AdminDashboardContext";
 import { lockedAssemblyLabel, isAssemblyScopedAdmin } from "@/lib/adminAssemblyScope";
-import { isResponsesAdmin } from "@/lib/adminUsers";
+import { isFieldSupervisor, isResponsesAdmin } from "@/lib/adminUsers";
 
 function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
@@ -29,6 +29,8 @@ type AdminTab = "analytics" | "list" | "questions" | "fields" | "users" | "admin
 const VALID_TABS: AdminTab[] = ["analytics", "list", "questions", "fields", "users", "admins", "volunteer-analysis"];
 
 const TABS_NEEDING_FULL_RESPONSES: AdminTab[] = ["analytics", "volunteer-analysis"];
+
+const FIELD_SUPERVISOR_TABS: AdminTab[] = ["list", "volunteer-analysis"];
 
 function parseTab(value: string | null): AdminTab {
     if (value && VALID_TABS.includes(value as AdminTab)) {
@@ -51,10 +53,19 @@ function ResponsesPageInner() {
         setActiveTab(parseTab(searchParams.get("tab")));
     }, [searchParams]);
 
+    const supervisorView = isFieldSupervisor(adminProfile);
+
     const changeTab = (tab: AdminTab) => {
         setActiveTab(tab);
         router.replace(`/responses?tab=${tab}`, { scroll: false });
     };
+
+    useEffect(() => {
+        if (!supervisorView) return;
+        if (!FIELD_SUPERVISOR_TABS.includes(activeTab)) {
+            changeTab("list");
+        }
+    }, [supervisorView, activeTab]);
 
     useEffect(() => {
         const token = localStorage.getItem("token");
@@ -123,7 +134,7 @@ function ResponsesPageInner() {
     };
 
     if (loading) return (
-        <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50/50 backdrop-blur-sm">
+        <div className="ps-loading-screen flex min-h-screen flex-col items-center justify-center backdrop-blur-sm">
             <motion.div
                 animate={{ rotate: 360 }}
                 transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
@@ -192,15 +203,17 @@ function ResponsesPageInner() {
                 <AdminDashboardProvider profile={adminProfile}>
                 <div className="ps-tab-shell">
                     <div className="ps-tab-bar" role="tablist">
-                        <button
-                            role="tab"
-                            aria-selected={activeTab === 'analytics'}
-                            onClick={() => changeTab("analytics")}
-                            className={cn("ps-tab", activeTab === 'analytics' && "is-active")}
-                        >
-                            <LayoutDashboard className="h-3.5 w-3.5" />
-                            Insights
-                        </button>
+                        {!supervisorView ? (
+                            <button
+                                role="tab"
+                                aria-selected={activeTab === 'analytics'}
+                                onClick={() => changeTab("analytics")}
+                                className={cn("ps-tab", activeTab === 'analytics' && "is-active")}
+                            >
+                                <LayoutDashboard className="h-3.5 w-3.5" />
+                                Insights
+                            </button>
+                        ) : null}
                         <button
                             role="tab"
                             aria-selected={activeTab === 'list'}
@@ -210,42 +223,46 @@ function ResponsesPageInner() {
                             <List className="h-3.5 w-3.5" />
                             Field Records
                         </button>
-                        <button
-                            role="tab"
-                            aria-selected={activeTab === 'questions'}
-                            onClick={() => changeTab("questions")}
-                            className={cn("ps-tab", activeTab === 'questions' && "is-active")}
-                        >
-                            <Settings2 className="h-3.5 w-3.5" />
-                            Survey Flow
-                        </button>
-                        <button
-                            role="tab"
-                            aria-selected={activeTab === 'fields'}
-                            onClick={() => changeTab("fields")}
-                            className={cn("ps-tab", activeTab === 'fields' && "is-active")}
-                        >
-                            <Settings2 className="h-3.5 w-3.5" />
-                            Form Fields
-                        </button>
-                        <button
-                            role="tab"
-                            aria-selected={activeTab === 'users'}
-                            onClick={() => changeTab("users")}
-                            className={cn("ps-tab", activeTab === 'users' && "is-active")}
-                        >
-                            <Users className="h-3.5 w-3.5" />
-                            Users
-                        </button>
-                        <button
-                            role="tab"
-                            aria-selected={activeTab === 'admins'}
-                            onClick={() => changeTab("admins")}
-                            className={cn("ps-tab", activeTab === 'admins' && "is-active")}
-                        >
-                            <Shield className="h-3.5 w-3.5" />
-                            Manage Admins
-                        </button>
+                        {!supervisorView ? (
+                            <>
+                                <button
+                                    role="tab"
+                                    aria-selected={activeTab === 'questions'}
+                                    onClick={() => changeTab("questions")}
+                                    className={cn("ps-tab", activeTab === 'questions' && "is-active")}
+                                >
+                                    <Settings2 className="h-3.5 w-3.5" />
+                                    Survey Flow
+                                </button>
+                                <button
+                                    role="tab"
+                                    aria-selected={activeTab === 'fields'}
+                                    onClick={() => changeTab("fields")}
+                                    className={cn("ps-tab", activeTab === 'fields' && "is-active")}
+                                >
+                                    <Settings2 className="h-3.5 w-3.5" />
+                                    Form Fields
+                                </button>
+                                <button
+                                    role="tab"
+                                    aria-selected={activeTab === 'users'}
+                                    onClick={() => changeTab("users")}
+                                    className={cn("ps-tab", activeTab === 'users' && "is-active")}
+                                >
+                                    <Users className="h-3.5 w-3.5" />
+                                    Users
+                                </button>
+                                <button
+                                    role="tab"
+                                    aria-selected={activeTab === 'admins'}
+                                    onClick={() => changeTab("admins")}
+                                    className={cn("ps-tab", activeTab === 'admins' && "is-active")}
+                                >
+                                    <Shield className="h-3.5 w-3.5" />
+                                    Manage Admins
+                                </button>
+                            </>
+                        ) : null}
                         <button
                             role="tab"
                             aria-selected={activeTab === 'volunteer-analysis'}

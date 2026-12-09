@@ -6,22 +6,34 @@ import { API_BASE_URL } from "@/lib/config";
 
 type AssemblyOption = { assembly_no: number; assembly_name_en: string | null };
 
+export type SurveyAdminEditTarget = {
+  id: number;
+  username: string;
+  display_name: string;
+  mobile: string;
+  assembly_no: number | null;
+  assembly_nos?: number[];
+  admin_role?: string;
+};
+
 type Props = {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onSaved: () => void;
   assemblies: AssemblyOption[];
   defaultAssemblyNo: string;
   scopeLocked?: boolean;
+  editAdmin?: SurveyAdminEditTarget | null;
 };
 
 export default function AddAdminModal({
   open,
   onClose,
-  onCreated,
+  onSaved,
   assemblies,
   defaultAssemblyNo,
   scopeLocked = false,
+  editAdmin = null,
 }: Props) {
   const [displayName, setDisplayName] = useState("");
   const [mobile, setMobile] = useState("");
@@ -32,13 +44,33 @@ export default function AddAdminModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isEdit = editAdmin != null && editAdmin.id > 0;
+
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    setError(null);
+    if (editAdmin) {
+      setDisplayName(editAdmin.display_name);
+      setMobile(editAdmin.mobile || "");
+      setUsername(editAdmin.username);
+      setPassword("");
+      const nos =
+        editAdmin.assembly_nos && editAdmin.assembly_nos.length > 0
+          ? [...editAdmin.assembly_nos]
+          : editAdmin.assembly_no != null
+            ? [editAdmin.assembly_no]
+            : [];
+      setAssemblyNos(nos);
+      setAdminRole(editAdmin.admin_role === "field_supervisor" ? "field_supervisor" : "assembly_admin");
+    } else {
+      setDisplayName("");
+      setMobile("");
+      setUsername("");
+      setPassword("");
       setAssemblyNos(defaultAssemblyNo ? [Number(defaultAssemblyNo)] : []);
       setAdminRole("assembly_admin");
-      setError(null);
     }
-  }, [open, defaultAssemblyNo]);
+  }, [open, editAdmin, defaultAssemblyNo]);
 
   if (!open) return null;
 
@@ -51,34 +83,57 @@ export default function AddAdminModal({
       setSaving(false);
       return;
     }
+
+    const parseDetail = (data: unknown): string | undefined => {
+      if (!data || typeof data !== "object") return undefined;
+      const detail = (data as { detail?: unknown }).detail;
+      if (typeof detail === "string") return detail;
+      return undefined;
+    };
+
     try {
-      const res = await fetch(`${API_BASE_URL}/api/survey-admins`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
+      const payload: Record<string, unknown> = {
+        display_name: displayName.trim(),
+        mobile: mobile.trim(),
+        username: username.trim().toLowerCase(),
+        assembly_nos: assemblyNos,
+        admin_role: adminRole,
+      };
+      if (isEdit) {
+        if (password.trim()) payload.password = password;
+      } else {
+        payload.password = password;
+      }
+
+      const res = await fetch(
+        isEdit
+          ? `${API_BASE_URL}/api/survey-admins/${editAdmin.id}`
+          : `${API_BASE_URL}/api/survey-admins`,
+        {
+          method: isEdit ? "PATCH" : "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify({
-          display_name: displayName.trim(),
-          mobile: mobile.trim(),
-          username: username.trim().toLowerCase(),
-          password,
-          assembly_nos: assemblyNos,
-          admin_role: adminRole,
-        }),
-      });
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(typeof data.detail === "string" ? data.detail : "Could not create admin");
+        throw new Error(
+          parseDetail(data) ?? (isEdit ? "Could not update admin" : "Could not create admin"),
+        );
       }
-      setDisplayName("");
-      setMobile("");
-      setUsername("");
-      setPassword("");
-      onCreated();
+      if (!isEdit) {
+        setDisplayName("");
+        setMobile("");
+        setUsername("");
+        setPassword("");
+      }
+      onSaved();
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create admin");
+      setError(e instanceof Error ? e.message : isEdit ? "Could not update admin" : "Could not create admin");
     } finally {
       setSaving(false);
     }
@@ -96,9 +151,13 @@ export default function AddAdminModal({
         <div className="ps-admin-modal-head">
           <div>
             <h3 id="add-admin-title" className="ps-admin-modal-title">
-              Add admin
+              {isEdit ? "Edit admin" : "Add admin"}
             </h3>
-            <p className="ps-admin-modal-sub">Create a responses dashboard login for your team.</p>
+            <p className="ps-admin-modal-sub">
+              {isEdit
+                ? "Update this admin’s login, role, and assembly scope."
+                : "Create a responses dashboard login for your team."}
+            </p>
           </div>
           <button type="button" className="ps-admin-modal-close" onClick={onClose} aria-label="Close">
             <X className="h-4 w-4" />
@@ -134,7 +193,7 @@ export default function AddAdminModal({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               type="password"
-              placeholder="Min. 6 characters"
+              placeholder={isEdit ? "Leave blank to keep current password" : "Min. 6 characters"}
               autoComplete="new-password"
             />
           </label>
@@ -181,7 +240,7 @@ export default function AddAdminModal({
             Cancel
           </button>
           <button type="button" className="ps-admin-modal-btn is-primary" onClick={submit} disabled={saving}>
-            {saving ? "Saving…" : "Add admin"}
+            {saving ? "Saving…" : isEdit ? "Save changes" : "Add admin"}
           </button>
         </div>
       </div>

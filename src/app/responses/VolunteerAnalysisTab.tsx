@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import TablePagination from "@/components/TablePagination";
 import {
   BarChart3,
@@ -20,7 +20,14 @@ import {
 import { API_BASE_URL } from "@/lib/config";
 import SurveyCoverageMap, { type SurveyMapPoint } from "./SurveyCoverageMap";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
-import { isAssemblyScopedAdmin, lockedAssemblyLabel, matchesLockedAssemblyName } from "@/lib/adminAssemblyScope";
+import {
+  assemblyNameMatchesAllowedScope,
+  filterAssembliesForAdmin,
+  filterWardsForAdmin,
+  isAssemblyScopedAdmin,
+  lockedAssemblyLabel,
+  type AssemblyPick,
+} from "@/lib/adminAssemblyScope";
 import MultiFilterSelect from "./MultiFilterSelect";
 import {
   UNASSIGNED_ASSEMBLY_SCOPE,
@@ -31,6 +38,13 @@ import {
   type MultiFilterValue,
 } from "@/lib/multiScopeFilter";
 import { canDownloadVolunteerCsv } from "@/lib/adminUsers";
+import ColumnFilterMenu from "@/components/ColumnFilterMenu";
+import { countActiveColumnFilters, type ColumnFiltersState } from "@/lib/columnFilters";
+import {
+  fetchVolunteerAnalysisColumnValues,
+  fetchVolunteerAnalysisPage,
+  type VolunteerAnalysisRow,
+} from "@/lib/columnFiltersApi";
 
 type AnalysisView = "surveyor" | "ward" | "date" | "booth";
 type DisplayMode = "table" | "map";
@@ -278,6 +292,50 @@ function csvEscape(value: string | number) {
   return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
+type AnalysisColumn = { key: string; label: string };
+
+function analysisTableColumns(view: AnalysisView): AnalysisColumn[] {
+  const metrics: AnalysisColumn[] = [
+    { key: "responses", label: "Responses" },
+    { key: "gpsTagged", label: "GPS" },
+    { key: "male", label: "Male" },
+    { key: "female", label: "Female" },
+    { key: "other", label: "Other" },
+    { key: "latest", label: "Latest survey" },
+  ];
+  if (view === "surveyor") {
+    return [{ key: "name", label: "Surveyor" }, { key: "mobile", label: "Mobile" }, ...metrics];
+  }
+  if (view === "date") {
+    return [{ key: "name", label: "Date" }, { key: "surveyors", label: "Surveyors" }, ...metrics];
+  }
+  if (view === "booth") {
+    return [
+      { key: "assembly", label: "Assembly" },
+      { key: "ward", label: "Ward" },
+      { key: "boothLabel", label: "Polling Station" },
+      { key: "responses", label: "Responses" },
+      { key: "surveyors", label: "Surveyors" },
+      { key: "surveyorList", label: "Surveyor names" },
+      ...metrics.filter((c) => c.key !== "responses"),
+    ];
+  }
+  return [
+    { key: "assembly", label: "Assembly" },
+    { key: "ward", label: "Ward" },
+    { key: "responses", label: "Responses" },
+    { key: "surveyors", label: "Surveyors" },
+    ...metrics.filter((c) => c.key !== "responses"),
+  ];
+}
+
+function cellForRow(row: VolunteerAnalysisRow, key: string): string | number {
+  const raw = row[key as keyof VolunteerAnalysisRow];
+  if (key === "latest") return row.latestDisplay || formatDate(row.latest);
+  if (raw === null || raw === undefined) return "";
+  return raw as string | number;
+}
+
 export default function VolunteerAnalysisTab({ responses }: { responses: SurveyResponseRow[] }) {
   const adminProfile = useAdminDashboardProfile();
   const [selectedAssemblies, setSelectedAssemblies] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
@@ -289,6 +347,13 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   const [tableOffset, setTableOffset] = useState(0);
   const [tablePageSize, setTablePageSize] = useState(25);
   const [wardToAssembly, setWardToAssembly] = useState<Map<string, string>>(() => new Map());
+  const [assemblyCatalog, setAssemblyCatalog] = useState<AssemblyPick[]>([]);
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>({});
+  const [tableRows, setTableRows] = useState<VolunteerAnalysisRow[]>([]);
+  const [tableTotal, setTableTotal] = useState(0);
+  const [tableLoading, setTableLoading] = useState(false);
+  const tableColumns = useMemo(() => analysisTableColumns(view), [view]);
+  const activeColumnFilterCount = countActiveColumnFilters(columnFilters);
 
   useEffect(() => {
     let active = true;
@@ -298,8 +363,11 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
     ])
       .then(([wardsRaw, assembliesRaw]) => {
         if (!active) return;
-        const wards = Array.isArray(wardsRaw) ? (wardsRaw as WardAssemblyRef[]) : [];
-        const assemblies = Array.isArray(assembliesRaw) ? (assembliesRaw as AssemblyRef[]) : [];
+        const wardsAll = Array.isArray(wardsRaw) ? (wardsRaw as WardAssemblyRef[]) : [];
+        const assembliesAll = Array.isArray(assembliesRaw) ? (assembliesRaw as AssemblyRef[]) : [];
+        const wards = filterWardsForAdmin(wardsAll, adminProfile);
+        const assemblies = filterAssembliesForAdmin(assembliesAll, adminProfile);
+        setAssemblyCatalog(assemblies);
         setWardToAssembly(buildWardToAssemblyMap(wards, assemblies));
       })
       .catch(() => {
@@ -308,7 +376,7 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
     return () => {
       active = false;
     };
-  }, []);
+  }, [adminProfile]);
 
   const assemblyForRow = useMemo(
     () => (row: SurveyResponseRow) => effectiveAssembly(row, wardToAssembly),
@@ -317,12 +385,11 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
 
   const assemblies = useMemo(() => {
     const values = Array.from(new Set(responses.map((row) => assemblyForRow(row)).filter(Boolean))).sort();
-    const lockLabel = lockedAssemblyLabel(adminProfile);
-    if (lockLabel) {
-      return values.filter((name) => matchesLockedAssemblyName(name, adminProfile));
+    if (isAssemblyScopedAdmin(adminProfile)) {
+      return values.filter((name) => assemblyNameMatchesAllowedScope(name, adminProfile, assemblyCatalog));
     }
     return values;
-  }, [responses, assemblyForRow, adminProfile]);
+  }, [responses, assemblyForRow, adminProfile, assemblyCatalog]);
 
   useEffect(() => {
     const lockLabel = lockedAssemblyLabel(adminProfile);
@@ -371,34 +438,72 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
     }
     return options;
   }, [wards, scopedByAssembly, unassignedWardCount]);
-  const rows = useMemo(() => {
-    const enriched = filteredResponses.map((row) => ({
-      ...row,
-      assembly: assemblyForRow(row) || row.assembly,
-    }));
-    const values =
-      view === "surveyor"
-        ? createSurveyorRows(enriched)
-        : view === "ward"
-          ? createWardRows(enriched)
-          : view === "date"
-            ? createDateRows(enriched)
-            : createBoothRows(enriched);
-    return values.sort((a, b) => {
-      if (sort === "name") return a.name.localeCompare(b.name);
-      if (sort === "latest") return new Date(b.latest || 0).getTime() - new Date(a.latest || 0).getTime();
-      return b.responses - a.responses || a.name.localeCompare(b.name);
-    });
-  }, [filteredResponses, view, sort, assemblyForRow]);
-
   useEffect(() => {
     setTableOffset(0);
+    setColumnFilters({});
   }, [view, sort, selectedAssemblies, selectedWards, tablePageSize]);
 
-  const visibleRows = useMemo(
-    () => rows.slice(tableOffset, tableOffset + tablePageSize),
-    [rows, tableOffset, tablePageSize],
+  const loadAnalysisTable = useCallback(async () => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!token) return;
+    setTableLoading(true);
+    try {
+      const page = await fetchVolunteerAnalysisPage(token, {
+        view,
+        sort,
+        limit: tablePageSize,
+        offset: tableOffset,
+        assemblyFilter: selectedAssemblies,
+        wardFilter: selectedWards,
+        columnFilters,
+      });
+      setTableRows(page.items);
+      setTableTotal(page.total);
+    } catch {
+      setTableRows([]);
+      setTableTotal(0);
+    } finally {
+      setTableLoading(false);
+    }
+  }, [view, sort, tablePageSize, tableOffset, selectedAssemblies, selectedWards, columnFilters]);
+
+  useEffect(() => {
+    void loadAnalysisTable();
+  }, [loadAnalysisTable]);
+
+  const fetchColumnValues = useCallback(
+    (columnKey: string) => async (args: { search: string; offset: number }) => {
+      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      if (!token) return { items: [] as string[], total: 0 };
+      const page = await fetchVolunteerAnalysisColumnValues(token, {
+        column: columnKey,
+        view,
+        sort,
+        search: args.search,
+        offset: args.offset,
+        assemblyFilter: selectedAssemblies,
+        wardFilter: selectedWards,
+        columnFilters,
+      });
+      return { items: page.items, total: page.total };
+    },
+    [view, sort, selectedAssemblies, selectedWards, columnFilters],
   );
+
+  const updateColumnFilter = (columnKey: string, values: string[]) => {
+    setColumnFilters((prev) => {
+      const next = { ...prev };
+      if (values.length) next[columnKey] = values;
+      else delete next[columnKey];
+      return next;
+    });
+    setTableOffset(0);
+  };
+
+  const clearAllColumnFilters = () => {
+    setColumnFilters({});
+    setTableOffset(0);
+  };
 
   const gpsPoints = useMemo(
     () => filteredResponses.filter(isLocationCaptured),
@@ -422,51 +527,21 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
     wards: new Set(filteredResponses.map((row) => row.gba_ward?.trim()).filter(Boolean)).size,
   }), [filteredResponses, gpsPoints]);
 
-  const downloadCsv = () => {
-    const heading =
-      view === "surveyor"
-        ? ["Surveyor", "Mobile", "Responses", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
-        : view === "ward"
-          ? ["Assembly", "Ward", "Responses", "Surveyors", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
-          : view === "date"
-            ? ["Date", "Responses", "Surveyors", "GPS Tagged", "Male", "Female", "Other", "Latest survey"]
-            : [
-                "Assembly",
-                "Ward",
-                "Polling Station",
-                "Responses",
-                "Surveyors",
-                "Surveyor names",
-                "GPS Tagged",
-                "Male",
-                "Female",
-                "Other",
-                "Latest survey",
-              ];
-    const data = rows.map((row) => {
-      if (view === "surveyor") {
-        return [row.name, row.mobile, row.responses, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)];
-      }
-      if (view === "ward") {
-        return [row.assembly, row.ward, row.responses, row.surveyors, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)];
-      }
-      if (view === "date") {
-        return [row.name, row.responses, row.surveyors, row.gpsTagged, row.male, row.female, row.other, formatDate(row.latest)];
-      }
-      return [
-        row.assembly,
-        row.ward,
-        row.boothLabel,
-        row.responses,
-        row.surveyors,
-        row.surveyorList,
-        row.gpsTagged,
-        row.male,
-        row.female,
-        row.other,
-        formatDate(row.latest),
-      ];
-    });
+  const downloadCsv = async () => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  if (!token) return;
+  const all = await fetchVolunteerAnalysisPage(token, {
+    view,
+    sort,
+    limit: 10000,
+    offset: 0,
+    assemblyFilter: selectedAssemblies,
+    wardFilter: selectedWards,
+    columnFilters,
+  });
+  const rows = all.items;
+    const heading = tableColumns.map((c) => c.label);
+    const data = rows.map((row) => tableColumns.map((col) => cellForRow(row, col.key)));
     const csv = [heading, ...data].map((line) => line.map(csvEscape).join(",")).join("\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -477,11 +552,11 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
 
   return (
     <section className="space-y-3">
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="ps-premium-card p-4">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div>
             <div className="flex items-center gap-2 text-slate-900">
-              <span className="rounded-lg bg-indigo-50 p-2 text-indigo-600"><BarChart3 className="h-4 w-4" /></span>
+              <span className="ps-premium-icon rounded-lg p-2"><BarChart3 className="h-4 w-4" /></span>
               <div>
                 <h2 className="text-sm font-bold">Volunteer Analysis</h2>
                 <p className="text-xs text-slate-500">Survey activity, respondent coverage and captured GPS locations.</p>
@@ -490,7 +565,8 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
           </div>
           {canDownloadVolunteerCsv(adminProfile) ? (
             <button
-              onClick={downloadCsv}
+              type="button"
+              onClick={() => void downloadCsv()}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
             >
               <Download className="h-3.5 w-3.5" /> Download CSV
@@ -543,6 +619,15 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
             <option value="latest">Latest activity</option>
           </FilterSelect>
         </div>
+        {activeColumnFilterCount > 0 ? (
+          <button
+            type="button"
+            onClick={clearAllColumnFilters}
+            className="mt-2 text-[11px] font-bold text-indigo-700 hover:text-indigo-900"
+          >
+            Clear all column filters ({activeColumnFilterCount})
+          </button>
+        ) : null}
 
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <SummaryCard label="Responses" value={summary.responses} icon={<BarChart3 className="h-4 w-4" />} color="indigo" />
@@ -552,8 +637,8 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="flex rounded-lg bg-slate-100 p-1">
+      <div className="ps-premium-card p-3">
+        <div className="ps-premium-segment flex">
           <button onClick={() => setMode("table")} className={`flex-1 rounded-md px-3 py-2 text-xs font-bold transition ${mode === "table" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>Table</button>
           <button onClick={() => setMode("map")} className={`flex-1 rounded-md px-3 py-2 text-xs font-bold transition ${mode === "map" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>Map</button>
         </div>
@@ -563,66 +648,55 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
             <table className="min-w-full text-left text-xs">
               <thead className="bg-gradient-to-r from-indigo-700 to-blue-600 text-white">
                 <tr>
-                  {view === "surveyor" ? (
-                    <>
-                      <Header>Surveyor</Header>
-                      <Header>Mobile</Header>
-                    </>
-                  ) : view === "date" ? (
-                    <Header>Date</Header>
-                  ) : view === "booth" ? (
-                    <>
-                      <Header>Assembly</Header>
-                      <Header>Ward</Header>
-                      <Header>Polling Station</Header>
-                    </>
-                  ) : (
-                    <>
-                      <Header>Assembly</Header>
-                      <Header>Ward</Header>
-                    </>
-                  )}
-                  <Header>Responses</Header>
-                  {(view === "ward" || view === "date" || view === "booth") && <Header>Surveyors</Header>}
-                  {view === "booth" && <Header>Surveyor names</Header>}
-                  <Header>GPS</Header><Header>Male</Header><Header>Female</Header><Header>Other</Header><Header>Latest survey</Header>
+                  {tableColumns.map((col) => (
+                    <th key={col.key} className="whitespace-nowrap px-3 py-3 font-bold align-top">
+                      <ColumnFilterMenu
+                        columnKey={col.key}
+                        label={col.label}
+                        selected={columnFilters[col.key] ?? []}
+                        onChange={(values) => updateColumnFilter(col.key, values)}
+                        fetchPage={fetchColumnValues(col.key)}
+                        disabled={tableLoading}
+                      />
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {visibleRows.map((row) => <tr key={row.id} className="hover:bg-slate-50">
-                  {view === "surveyor" ? (
-                    <>
-                      <Cell strong>{row.name}</Cell>
-                      <Cell>{row.mobile}</Cell>
-                    </>
-                  ) : view === "date" ? (
-                    <Cell strong>{row.name}</Cell>
-                  ) : view === "booth" ? (
-                    <>
-                      <Cell>{row.assembly}</Cell>
-                      <Cell>{row.ward}</Cell>
-                      <Cell strong>{row.boothLabel}</Cell>
-                    </>
-                  ) : (
-                    <>
-                      <Cell>{row.assembly}</Cell>
-                      <Cell strong>{row.ward}</Cell>
-                    </>
-                  )}
-                  <Cell strong>{row.responses}</Cell>
-                  {(view === "ward" || view === "date" || view === "booth") && <Cell>{row.surveyors}</Cell>}
-                  {view === "booth" && <Cell>{row.surveyorList || "—"}</Cell>}
-                  <Cell><span className="rounded-full bg-emerald-50 px-2 py-1 font-semibold text-emerald-700">{row.gpsTagged}</span></Cell>
-                  <Cell>{row.male}</Cell><Cell>{row.female}</Cell><Cell>{row.other}</Cell><Cell>{formatDate(row.latest)}</Cell>
-                </tr>)}
-                {!rows.length && (
+                {tableLoading ? (
                   <tr>
-                    <td
-                      colSpan={
-                        view === "surveyor" ? 9 : view === "date" ? 9 : view === "booth" ? 12 : 10
-                      }
-                      className="px-4 py-10 text-center text-slate-500"
-                    >
+                    <td colSpan={tableColumns.length} className="px-4 py-10 text-center text-slate-500">
+                      Loading analysis…
+                    </td>
+                  </tr>
+                ) : (
+                  tableRows.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50">
+                      {tableColumns.map((col) => {
+                        const value = cellForRow(row, col.key);
+                        const strong =
+                          col.key === "name" || col.key === "ward" || col.key === "boothLabel" || col.key === "responses";
+                        if (col.key === "gpsTagged") {
+                          return (
+                            <Cell key={col.key}>
+                              <span className="rounded-full bg-emerald-50 px-2 py-1 font-semibold text-emerald-700">
+                                {value}
+                              </span>
+                            </Cell>
+                          );
+                        }
+                        return (
+                          <Cell key={col.key} strong={strong}>
+                            {value === "" ? "—" : value}
+                          </Cell>
+                        );
+                      })}
+                    </tr>
+                  ))
+                )}
+                {!tableLoading && !tableRows.length && (
+                  <tr>
+                    <td colSpan={tableColumns.length} className="px-4 py-10 text-center text-slate-500">
                       No survey activity matches this selection.
                     </td>
                   </tr>
@@ -630,7 +704,7 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
               </tbody>
             </table>
             <TablePagination
-              total={rows.length}
+              total={tableTotal}
               offset={tableOffset}
               pageSize={tablePageSize}
               onPageChange={setTableOffset}
@@ -661,7 +735,7 @@ function FilterSelect({ label, value, onChange, children, disabled = false }: { 
 
 function SummaryCard({ label, value, icon, color }: { label: string; value: number; icon: React.ReactNode; color: "indigo" | "sky" | "emerald" | "amber" }) {
   const styles = { indigo: "bg-indigo-50 text-indigo-700", sky: "bg-sky-50 text-sky-700", emerald: "bg-emerald-50 text-emerald-700", amber: "bg-amber-50 text-amber-700" };
-  return <div className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-start justify-between"><span className="text-[11px] font-semibold text-slate-500">{label}</span><span className={`rounded-md p-1.5 ${styles[color]}`}>{icon}</span></div><p className="mt-1 text-xl font-bold text-slate-900">{value}</p></div>;
+  return <div className="ps-premium-stat p-3"><div className="flex items-start justify-between"><span className="text-[11px] font-semibold text-slate-500">{label}</span><span className={`rounded-md p-1.5 ${styles[color]}`}>{icon}</span></div><p className="mt-1 text-xl font-bold text-slate-900">{value}</p></div>;
 }
 
 function Header({ children }: { children: React.ReactNode }) { return <th className="whitespace-nowrap px-3 py-3 font-bold">{children}</th>; }

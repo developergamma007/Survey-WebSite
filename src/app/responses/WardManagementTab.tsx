@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Plus, Trash2, Save, ChevronRight, Layout, ListPlus, Copy, Check, Download, ListChecks, TextCursorInput } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Plus, Trash2, Save, ChevronRight, Layout, ListPlus, Copy, Check, Download, ListChecks, TextCursorInput, Upload, FileSpreadsheet } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { API_BASE_URL } from "@/lib/config";
@@ -70,6 +70,7 @@ interface Assembly {
     assembly_no: number;
     assembly_name_en: string | null;
     assembly_name_local: string | null;
+    is_active?: boolean;
 }
 
 type SurveyResponseRow = {
@@ -130,6 +131,7 @@ export default function WardManagementTab() {
     const [assemblyFilter, setAssemblyFilter] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
     const [showInactive, setShowInactive] = useState(false);
     const [boothImportFile, setBoothImportFile] = useState<File | null>(null);
+    const boothFileInputRef = useRef<HTMLInputElement>(null);
     const [importingBooths, setImportingBooths] = useState(false);
     const [isCreatingAssembly, setIsCreatingAssembly] = useState(false);
     const [wards, setWards] = useState<Ward[]>([]);
@@ -143,8 +145,8 @@ export default function WardManagementTab() {
     const [copiedWardName, setCopiedWardName] = useState<string | null>(null);
 
     useEffect(() => {
-        fetchAssemblies();
-    }, [adminProfile]);
+        void fetchAssemblies();
+    }, [adminProfile, showInactive]);
 
     useEffect(() => {
         if (assemblies.length === 0) return;
@@ -153,11 +155,14 @@ export default function WardManagementTab() {
             assemblies.map((a) => String(a.assembly_no)),
         );
         void fetchWardsForSelection(keys);
-    }, [assemblies, assemblyFilter, adminProfile]);
+    }, [assemblies, assemblyFilter, adminProfile, showInactive]);
+
+    const inactiveQuery = (base: string) =>
+        `${base}${base.includes("?") ? "&" : "?"}include_inactive=${showInactive ? "true" : "false"}`;
 
     const fetchAssemblies = async () => {
         try {
-            const res = await fetch(`${API_BASE_URL}/api/assemblies`);
+            const res = await fetch(inactiveQuery(`${API_BASE_URL}/api/assemblies`));
             const data = await res.json();
             if (res.ok && Array.isArray(data)) {
                 const rows = filterAssembliesForAdmin(data, adminProfile);
@@ -192,7 +197,7 @@ export default function WardManagementTab() {
     const fetchWardsForSelection = async (selection: string[]) => {
         try {
             if (selection.length === 0) {
-                const res = await fetch(`${API_BASE_URL}/api/wards`);
+                const res = await fetch(inactiveQuery(`${API_BASE_URL}/api/wards`));
                 const data = await res.json();
                 let rows = res.ok && Array.isArray(data) ? (data as Ward[]) : [];
                 const lock = lockedAssemblyNo(adminProfile);
@@ -204,9 +209,11 @@ export default function WardManagementTab() {
             }
             const results = await Promise.all(
                 selection.map((key) =>
-                    fetch(`${API_BASE_URL}/api/wards?assembly_no=${encodeURIComponent(key)}`).then((res) =>
-                        res.json(),
-                    ),
+                    fetch(
+                        inactiveQuery(
+                            `${API_BASE_URL}/api/wards?assembly_no=${encodeURIComponent(key)}`,
+                        ),
+                    ).then((res) => res.json()),
                 ),
             );
             const merged = new Map<number, Ward>();
@@ -241,6 +248,9 @@ export default function WardManagementTab() {
             ? Number(assemblyFilter.selected[0])
             : null;
 
+    const visibleAssemblies = showInactive
+        ? assemblies
+        : assemblies.filter((a) => a.is_active !== false);
     const visibleWards = showInactive ? wards : wards.filter((w) => w.is_active !== false);
 
     const createAssembly = async () => {
@@ -413,44 +423,93 @@ export default function WardManagementTab() {
         setQuestions(newQuestions);
     };
 
+    const readApiDetail = async (res: Response): Promise<string> => {
+        const raw = await res.text();
+        try {
+            const data = JSON.parse(raw) as { detail?: string | string[] };
+            const detail = data.detail;
+            if (Array.isArray(detail)) return detail.join(", ");
+            if (typeof detail === "string") return detail;
+        } catch {
+            /* plain text */
+        }
+        return raw.slice(0, 240) || "Request failed";
+    };
+
     const deactivateAssembly = async (assemblyNo: number) => {
         const token = localStorage.getItem("token");
         if (!token) return;
-        if (!window.confirm(`Deactivate assembly ${assemblyNo}? It will be hidden from default lists.`)) return;
+        const previewRes = await fetch(
+            `${API_BASE_URL}/api/assemblies/${assemblyNo}/deactivate-preview`,
+            { headers: { Authorization: `Bearer ${token}` } },
+        );
+        if (!previewRes.ok) {
+            setMessage(await readApiDetail(previewRes));
+            return;
+        }
+        const preview = (await previewRes.json()) as { response_count: number; label: string };
+        const confirmMsg =
+            preview.response_count > 0
+                ? `${preview.response_count} survey response(s) are linked to "${preview.label}" or its wards. They will appear as Unassigned in Field Records (assembly/ward cleared). Deactivate this assembly anyway?`
+                : `Deactivate assembly "${preview.label}"? It will be hidden from lists and its wards will be deactivated.`;
+        if (!window.confirm(confirmMsg)) return;
         const res = await fetch(`${API_BASE_URL}/api/assemblies/${assemblyNo}/deactivate`, {
             method: "PATCH",
             headers: { Authorization: `Bearer ${token}` },
         });
         if (res.ok) {
-            setMessage("Assembly deactivated.");
+            const data = (await res.json()) as { responses_orphaned?: number };
+            setMessage(
+                `Assembly deactivated.${data.responses_orphaned ? ` ${data.responses_orphaned} response(s) moved to Unassigned.` : ""}`,
+            );
+            setAssemblyFilter({ mode: "partial", selected: [] });
+            setSelectedWard(null);
             await fetchAssemblies();
         } else {
-            const data = await res.json().catch(() => ({}));
-            setMessage(data.detail || "Could not deactivate assembly.");
+            setMessage(await readApiDetail(res));
         }
     };
 
     const deactivateWard = async (wardId: number) => {
         const token = localStorage.getItem("token");
         if (!token) return;
-        if (!window.confirm("Deactivate this ward? New submissions will be blocked.")) return;
+        const previewRes = await fetch(`${API_BASE_URL}/api/wards/${wardId}/deactivate-preview`, {
+            headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!previewRes.ok) {
+            setMessage(await readApiDetail(previewRes));
+            return;
+        }
+        const preview = (await previewRes.json()) as { response_count: number; label: string };
+        const confirmMsg =
+            preview.response_count > 0
+                ? `${preview.response_count} survey response(s) are linked to ward "${preview.label}". They will appear as Unassigned in Field Records (assembly/ward cleared). Deactivate this ward anyway?`
+                : `Deactivate ward "${preview.label}"? It will be hidden from default lists and new surveys will be blocked.`;
+        if (!window.confirm(confirmMsg)) return;
         const res = await fetch(`${API_BASE_URL}/api/wards/${wardId}/deactivate`, {
             method: "PATCH",
             headers: { Authorization: `Bearer ${token}` },
         });
         if (res.ok) {
-            setMessage("Ward deactivated.");
+            const data = (await res.json()) as { responses_orphaned?: number };
+            setMessage(
+                `Ward deactivated.${data.responses_orphaned ? ` ${data.responses_orphaned} response(s) moved to Unassigned.` : ""}`,
+            );
             void fetchWardsForSelection(assemblyKeysSelected);
             if (selectedWard?.id === wardId) setSelectedWard(null);
         } else {
-            const data = await res.json().catch(() => ({}));
-            setMessage(data.detail || "Could not deactivate ward.");
+            setMessage(await readApiDetail(res));
         }
     };
 
     const importBoothsForWard = async () => {
         if (!selectedWard || !boothImportFile) {
             setMessage("Select a ward and choose an Excel file.");
+            return;
+        }
+        const fileName = boothImportFile.name.toLowerCase();
+        if (!fileName.endsWith(".xlsx")) {
+            setMessage("Booth import requires .xlsx format (Excel workbook). Save your sheet as .xlsx and try again.");
             return;
         }
         if (
@@ -474,10 +533,35 @@ export default function WardManagementTab() {
                     body: form,
                 },
             );
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || "Import failed");
+            const raw = await res.text();
+            let data: {
+                detail?: string | string[];
+                inserted?: number;
+                updated?: number;
+                deactivated?: number;
+                errors?: string[];
+            } = {};
+            try {
+                data = raw ? JSON.parse(raw) : {};
+            } catch {
+                throw new Error(
+                    raw.trim().startsWith("Internal")
+                        ? "Server error during import — ensure openpyxl is installed on the API and check server logs."
+                        : raw.slice(0, 240) || "Import failed (invalid server response)",
+                );
+            }
+            if (!res.ok) {
+                const detail = data.detail;
+                const msg = Array.isArray(detail) ? detail.join(", ") : detail || "Import failed";
+                throw new Error(typeof msg === "string" ? msg : "Import failed");
+            }
+            const warn =
+                Array.isArray(data.errors) && data.errors.length > 0
+                    ? ` Warnings: ${data.errors.slice(0, 3).join("; ")}`
+                    : "";
             setMessage(
-                `Booth import: ${data.inserted} inserted, ${data.updated} updated, ${data.deactivated ?? 0} deactivated.`,
+                `Saved ${(data.inserted ?? 0) + (data.updated ?? 0)} booth(s) for this ward ` +
+                    `(${data.inserted ?? 0} new, ${data.updated ?? 0} updated, ${data.deactivated ?? 0} deactivated).${warn}`,
             );
             setBoothImportFile(null);
         } catch (err) {
@@ -507,9 +591,11 @@ export default function WardManagementTab() {
                     <div className="space-y-2 border-b border-slate-100 pb-3">
                         <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Select existing assembly</label>
                         <MultiFilterSelect
-                            options={assemblies.map((assembly) => ({
+                            options={visibleAssemblies.map((assembly) => ({
                                 value: String(assembly.assembly_no),
-                                label: `${assembly.assembly_name_en || `Assembly ${assembly.assembly_no}`} (${assembly.assembly_no})`,
+                                label: `${assembly.assembly_name_en || `Assembly ${assembly.assembly_no}`} (${assembly.assembly_no})${
+                                    assembly.is_active === false ? " · inactive" : ""
+                                }`,
                             }))}
                             value={assemblyFilter}
                             onChange={(next) => {
@@ -519,7 +605,7 @@ export default function WardManagementTab() {
                                 setQuestions([]);
                                 setMessage(null);
                             }}
-                            allLabel={`All assemblies (${assemblies.length})`}
+                            allLabel={`All assemblies (${visibleAssemblies.length})`}
                             searchable
                             searchPlaceholder="Search assemblies…"
                         />
@@ -582,7 +668,7 @@ export default function WardManagementTab() {
                                 checked={showInactive}
                                 onChange={(e) => setShowInactive(e.target.checked)}
                             />
-                            Show inactive wards
+                            Show inactive assemblies & wards
                         </label>
                         {assemblyFilter.mode === "none" && !isCreatingAssembly && (
                             <p className="px-2 py-4 text-center text-xs text-slate-500">
@@ -632,7 +718,9 @@ export default function WardManagementTab() {
                     </div>
 
                     <div className="pt-2 border-t border-slate-100">
-                        <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Add New Ward</h3>
+                        <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">
+                            Add New Ward Inside Selected Assembly
+                        </h3>
                         <div className="space-y-1.5">
                             <input
                                 placeholder="Ward Name (e.g. KR Puram)"
@@ -665,45 +753,63 @@ export default function WardManagementTab() {
                     </div>
                 ) : (
                     <>
-                        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 mb-2 space-y-2">
-                            <p className="text-[11px] font-semibold text-slate-700">Polling stations (Excel)</p>
-                            <p className="text-[10px] text-slate-500">
-                                Upload PART NO and BOOTH_NAME columns.{" "}
-                                <a
-                                    className="text-indigo-600 underline"
-                                    href={`${API_BASE_URL}/docs/fixtures/booth_import_sample.xlsx`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                >
-                                    Download template
-                                </a>
-                            </p>
-                            <a
-                                className="text-[10px] text-slate-500"
-                                href={`${API_BASE_URL}/docs/fixtures/booth_import_sample.xlsx`}
-                                download
-                            >
-                                booth_import_sample.xlsx
-                            </a>
-                            <div className="flex flex-wrap items-center gap-2">
+                        <div className="ps-booth-import rounded-xl border border-slate-200 bg-slate-50/90 p-3 mb-2 space-y-3">
+                            <div>
+                                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                                    Polling stations (Excel)
+                                </p>
+                                <p className="mt-1 text-[10px] text-slate-500">
+                                    Use a .xlsx file: column A = booth number (PART NO), column B = booth name (BOOTH_NAME).{" "}
+                                    <a
+                                        className="font-semibold text-indigo-600 underline-offset-2 hover:underline"
+                                        href="/downloads/booth_import_sample.xlsx"
+                                        download
+                                    >
+                                        Download template
+                                    </a>
+                                </p>
+                            </div>
+                            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                                 <input
+                                    ref={boothFileInputRef}
                                     type="file"
-                                    accept=".xlsx,.xls"
+                                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    className="sr-only"
                                     onChange={(e) => setBoothImportFile(e.target.files?.[0] ?? null)}
-                                    className="text-[10px]"
                                 />
+                                <button
+                                    type="button"
+                                    onClick={() => boothFileInputRef.current?.click()}
+                                    className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-indigo-300 bg-white px-4 py-2.5 text-xs font-bold text-indigo-800 shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50"
+                                >
+                                    <Upload className="h-4 w-4 shrink-0" aria-hidden />
+                                    {boothImportFile ? "Change Excel file" : "Choose Excel file to import"}
+                                </button>
+                                {boothImportFile ? (
+                                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900">
+                                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                                        <span className="truncate">{boothImportFile.name}</span>
+                                    </span>
+                                ) : (
+                                    <span className="text-[10px] font-medium text-slate-400">No file selected yet</span>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-2">
                                 <button
                                     type="button"
                                     disabled={importingBooths || !boothImportFile}
                                     onClick={importBoothsForWard}
-                                    className="rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-40"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-[11px] font-bold text-white shadow-sm transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
                                 >
-                                    {importingBooths ? "Importing…" : "Import booths"}
+                                    <Upload className="h-3.5 w-3.5" aria-hidden />
+                                    {importingBooths
+                                        ? "Extracting & saving…"
+                                        : "Extract booths from uploaded Excel and Save"}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => deactivateWard(selectedWard.id)}
-                                    className="rounded-md border border-red-200 px-3 py-1.5 text-[11px] font-semibold text-red-700"
+                                    className="rounded-lg border border-red-200 bg-white px-3 py-2 text-[11px] font-semibold text-red-700 hover:bg-red-50"
                                 >
                                     Deactivate ward
                                 </button>

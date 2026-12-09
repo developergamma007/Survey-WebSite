@@ -1,6 +1,7 @@
 import { API_BASE_URL } from "@/lib/config";
 import type { SurveyResponseRow } from "@/lib/surveyFieldKeys";
 import type { MultiFilterValue } from "@/lib/multiScopeFilter";
+import { serializeColumnFilters, type ColumnFiltersState } from "@/lib/columnFilters";
 
 export type PaginatedSurveys = {
   items: SurveyResponseRow[];

@@ -135,7 +135,7 @@ export default function FormFieldsConfigTab() {
   };
 
   return (
-    <div className="space-y-6 p-4">
+    <div className="ps-form-fields-tab space-y-6 p-1">
       <div>
         <h2 className="text-lg font-bold text-slate-900">Form Field Settings</h2>
         <p className="text-sm text-slate-500">Choose which fields appear on web and mobile survey forms for the selected assembly or ward.</p>
@@ -214,7 +214,7 @@ export default function FormFieldsConfigTab() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+      <div className="ps-premium-panel p-4 space-y-2">
         <label className="flex items-center gap-2 text-sm font-semibold">
           <input
             type="checkbox"
@@ -258,7 +258,7 @@ export default function FormFieldsConfigTab() {
           type="button"
           onClick={save}
           disabled={saving || loadingScope}
-          className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold text-sm disabled:opacity-60"
+          className="ps-form-fields-save rounded-lg px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
         >
           {saving ? "Saving..." : loadingScope ? "Loading settings..." : "Save Settings"}
         </button>

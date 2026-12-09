@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import axios from "axios";
@@ -40,7 +40,14 @@ import {
   assemblyLabelForWard,
   findWardByLinkedName,
   normalizeWardQueryParam,
+  validateSurveyorWardScope,
+  validateSurveyorBoothScope,
 } from "@/lib/wardContext";
+import {
+  boothToDropdownOption,
+  formatBoothDropdownLabel,
+  normalizeBoothNo,
+} from "@/lib/boothDisplay";
 import {
   clearSurveyorSession,
   fetchMySurveyEntryCount,
@@ -212,6 +219,7 @@ export function Home() {
   const [wardsLoading, setWardsLoading] = useState(true);
   const [wardResolveError, setWardResolveError] = useState<string | null>(null);
   const [booths, setBooths] = useState<Booth[]>([]);
+  const [boothsLoading, setBoothsLoading] = useState(false);
   const [dynamicQuestions, setDynamicQuestions] = useState<DynamicQuestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [voterSuggestions, setVoterSuggestions] = useState<VoterSuggestion[]>([]);
@@ -229,6 +237,31 @@ export function Home() {
   const showVoterSearch = fieldConfig.enableVoterSearch && form.gbaWardId > 0;
   const sf = fieldConfig.surveyorFields;
   const vf = fieldConfig.voterFields;
+
+  const wardScopeError = useMemo(
+    () => validateSurveyorWardScope(form, { wardFieldEnabled: sf.ward ?? true }),
+    [form, sf.ward],
+  );
+
+  const boothScopeError = useMemo(
+    () =>
+      validateSurveyorBoothScope(form, {
+        pollingStationEnabled: sf.pollingStation ?? true,
+        boothsAvailable: booths.length,
+        allowManualWhenNoBooths: useManualBooth,
+        boothsLoading,
+      }),
+    [
+      form.pollingStationId,
+      form.pollingStationName,
+      sf.pollingStation,
+      booths.length,
+      useManualBooth,
+      boothsLoading,
+    ],
+  );
+
+  const preStartBlockError = wardScopeError || boothScopeError || wardResolveError;
 
   useEffect(() => {
     if (!linkedWardName) {
@@ -419,15 +452,34 @@ export function Home() {
   };
 
   const fetchBooths = async (wardId: number) => {
+    setBoothsLoading(true);
+    setBooths([]);
     try {
       const response = await axiosInstance.get("/api/booths", {
         params: { ward_id: wardId },
       });
-      setBooths(response.data);
+      setBooths(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       console.error("Error fetching booths:", error);
+      setBooths([]);
       setSubmitMessage("Failed to load polling stations.");
+    } finally {
+      setBoothsLoading(false);
     }
+  };
+
+  const selectPollingBooth = (val: number | string) => {
+    const selectedBooth = booths.find((b) => b.id === val);
+    setForm((prev) => ({
+      ...prev,
+      pollingStationName:
+        selectedBooth?.booth_add_en?.trim() ||
+        formatBoothDropdownLabel(selectedBooth ?? { booth_no: "", booth_add_en: "" }),
+      pollingStationId: val as number,
+      pollingStationNumber: selectedBooth
+        ? normalizeBoothNo(selectedBooth.booth_no)
+        : prev.pollingStationNumber,
+    }));
   };
 
   const handleChange = (
@@ -514,6 +566,10 @@ export function Home() {
   };
 
   const handleStartSurvey = () => {
+    if (preStartBlockError) {
+      setSubmitMessage(preStartBlockError);
+      return;
+    }
     setSurveyStartedAt(new Date().toISOString());
     setIsSurveyStarted(true);
     captureLocation();
@@ -733,11 +789,19 @@ export function Home() {
       setSubmitMessage(mobileErr);
       return;
     }
-    const wardName = form.gbaWard;
-    if ((sf.ward ?? true) && !wardName) {
-      setSubmitMessage("Ward is required. Open your ward survey link to continue.");
+    const scopeErr = validateSurveyorWardScope(form, { wardFieldEnabled: sf.ward ?? true });
+    const boothErr = validateSurveyorBoothScope(form, {
+      pollingStationEnabled: sf.pollingStation ?? true,
+      boothsAvailable: booths.length,
+      allowManualWhenNoBooths: useManualBooth,
+      boothsLoading: false,
+    });
+    const blockErr = scopeErr || boothErr;
+    if (blockErr) {
+      setSubmitMessage(blockErr);
       return;
     }
+    const wardName = form.gbaWard.trim();
     const coords = await refreshLocation();
     if (
       coords.latitude === null ||
@@ -958,6 +1022,46 @@ export function Home() {
             </div>
           ) : !isSurveyStarted ? (
             <div className="survey-hero">
+              <div className="w-full max-w-md mx-auto mb-6 space-y-3 text-left">
+                {(sf.pollingStation ?? true) && !useManualBooth ? (
+                  <CustomDropdown
+                    label="Polling Station"
+                    placeholder={
+                      boothsLoading
+                        ? "Loading booths…"
+                        : form.gbaWardId
+                          ? "Search booth number or name…"
+                          : wardsLoading
+                            ? "Loading ward…"
+                            : "Waiting for ward…"
+                    }
+                    options={booths.map((booth) => boothToDropdownOption(booth))}
+                    value={form.pollingStationId}
+                    disabled={!form.gbaWardId || boothsLoading || !!wardResolveError}
+                    onChange={selectPollingBooth}
+                    searchPlaceholder="Booth number or name…"
+                  />
+                ) : null}
+                {(sf.pollingStation ?? true) && useManualBooth ? (
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black text-slate-500 uppercase ml-1">
+                      Polling Station
+                    </label>
+                    <input
+                      value={form.pollingStationName}
+                      onChange={(e) => {
+                        updateField("pollingStationName", e.target.value);
+                        updateField("pollingStationNumber", "");
+                      }}
+                      placeholder="Enter polling station (no booths imported yet)"
+                      className="w-full bg-white px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900"
+                    />
+                  </div>
+                ) : null}
+                {preStartBlockError ? (
+                  <p className="text-xs font-semibold text-red-600 ml-1">{preStartBlockError}</p>
+                ) : null}
+              </div>
               <div className="survey-start-wrap">
                 <motion.div
                   animate={{ scale: [1, 1.5, 1], opacity: [0.5, 0, 0.5] }}
@@ -970,7 +1074,12 @@ export function Home() {
                   className="absolute inset-0 rounded-full bg-emerald-400/20 pointer-events-none"
                 />
 
-                <button type="button" onClick={handleStartSurvey} className="survey-start-btn">
+                <button
+                  type="button"
+                  onClick={handleStartSurvey}
+                  disabled={!!preStartBlockError || boothsLoading}
+                  className="survey-start-btn disabled:opacity-40 disabled:cursor-not-allowed"
+                >
                   Start<br />Survey
                 </button>
               </div>
@@ -978,7 +1087,9 @@ export function Home() {
                 Your completed survey entries: <span className="text-base font-black">{mySurveyEntryCount ?? "..."}</span>
               </p>
               <p className="survey-hero-title survey-entry-count-followup">Ready to collect data?</p>
-              <p className="survey-hero-sub">GPS location is captured when you start the survey.</p>
+              <p className="survey-hero-sub">
+                Select your polling station, then start. GPS location is captured when you begin.
+              </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6 animate-in fade-in duration-700">
@@ -1052,23 +1163,18 @@ export function Home() {
                             <div className="space-y-1 xl:col-span-2">
                               <CustomDropdown
                                 label="Polling Station"
-                                placeholder="Select Polling Station"
-                                options={booths.map((booth) => ({
-                                  id: booth.id,
-                                  label: booth.booth_add_en || `Booth No: ${booth.booth_no}`,
-                                  subLabel: booth.booth_add_local || `Booth ${booth.booth_no}`,
-                                }))}
+                                placeholder={
+                                  boothsLoading
+                                    ? "Loading booths…"
+                                    : form.gbaWardId
+                                      ? "Search booth number or name…"
+                                      : "Select ward first"
+                                }
+                                options={booths.map((booth) => boothToDropdownOption(booth))}
                                 value={form.pollingStationId}
-                                disabled={!form.gbaWardId}
-                                onChange={(val: number | string) => {
-                                  const selectedBooth = booths.find((b) => b.id === val);
-                                  setForm((prev) => ({
-                                    ...prev,
-                                    pollingStationName: selectedBooth?.booth_add_en || `Booth ${selectedBooth?.booth_no}`,
-                                    pollingStationId: val as number,
-                                    pollingStationNumber: selectedBooth?.booth_no || prev.pollingStationNumber,
-                                  }));
-                                }}
+                                disabled={!form.gbaWardId || boothsLoading}
+                                onChange={selectPollingBooth}
+                                searchPlaceholder="Booth number or name…"
                               />
                             </div>
                           )}
@@ -1435,7 +1541,11 @@ export function Home() {
                       {submitMessage}
                     </p>
                   )}
-                  <button type="submit" disabled={submitting} className="survey-submit-btn">
+                  <button
+                    type="submit"
+                    disabled={submitting || !!boothScopeError}
+                    className="survey-submit-btn disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
                     {submitting ? "SUBMITTING..." : "COMPLETE SURVEY"}
                   </button>
                 </div>

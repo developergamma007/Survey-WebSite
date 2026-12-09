@@ -1,7 +1,8 @@
-Place the production Survey Mobile Android APK here as:
+Static files served from the web app (same as APK):
 
-```text
-survey-mobile.apk
-```
+| File | URL |
+|------|-----|
+| `survey-mobile.apk` | `/downloads/survey-mobile.apk` (login page) |
+| `booth_import_sample.xlsx` | `/downloads/booth_import_sample.xlsx` (Survey Flow booth import template) |
 
-The PulseSync login page downloads `/downloads/survey-mobile.apk`.
+Copy `booth_import_sample.xlsx` from `Survey-Backend/docs/fixtures/` when updating the template.

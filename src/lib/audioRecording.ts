@@ -18,6 +18,25 @@ export async function fetchSurveyAudioUrl(surveyId: number): Promise<string> {
   return data.url;
 }
 
+/** Full file via API — reliable duration and seeking for browser-recorded WebM. */
+export async function fetchSurveyAudioBlobUrl(surveyId: number): Promise<string> {
+  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  if (!token) {
+    throw new Error("Not authenticated");
+  }
+
+  const res = await fetch(`${API_BASE_URL}/api/responses/${surveyId}/audio/download`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) {
+    throw new Error("Failed to load audio");
+  }
+
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
 export async function downloadSurveyAudioFile(surveyId: number): Promise<void> {
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
   if (!token) {

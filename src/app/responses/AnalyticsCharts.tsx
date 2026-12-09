@@ -5,12 +5,16 @@ import {
     Pie,
     Cell,
     Tooltip,
-    Legend,
     ResponsiveContainer,
 } from "recharts";
 import { Users, Vote, MapPin, Activity, ArrowUpRight, SlidersHorizontal, HelpCircle, Download } from "lucide-react";
-import { downloadSvgChartAsPng } from "@/lib/pieChartExport";
-import { legendNameWithPercent, pieLabelLine, renderPiePercentLabel } from "@/lib/pieChartLabels";
+import { downloadChartCardAsPng, safeExportFileName, sleep } from "@/lib/pieChartExport";
+import {
+    legendNameWithPercent,
+    pieLabelLineRight,
+    pieLabelMinPercent,
+    renderPiePercentLabelRight,
+} from "@/lib/pieChartLabels";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { API_BASE_URL } from "@/lib/config";
@@ -242,21 +246,47 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
     const uniqueWards = new Set(filteredData.map((r) => r.gba_ward).filter(Boolean)).size;
     const uniqueSurveyors = new Set(filteredData.map((r) => r.surveyor_name).filter(Boolean)).size;
     const topAnswer = questionCharts[0]?.slices[0]?.name ?? "N/A";
+    const [downloadBusy, setDownloadBusy] = useState(false);
+    const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
     const downloadAllPieCharts = async () => {
-        const nodes = Array.from(document.querySelectorAll("[data-pie-export]"));
-        let index = 0;
-        for (const el of nodes) {
-            const svg = el.querySelector("svg");
-            if (!svg) continue;
+        const nodes = Array.from(
+            document.querySelectorAll<HTMLElement>("[data-pie-export][data-pie-has-data='true']"),
+        );
+        if (nodes.length === 0) {
+            setDownloadNotice("No charts to export for the current filters.");
+            return;
+        }
+        setDownloadBusy(true);
+        setDownloadNotice(null);
+        const scopePrefix = safeExportFileName(selectedScopeLabel);
+        let saved = 0;
+        let failed = 0;
+        for (let index = 0; index < nodes.length; index += 1) {
+            const el = nodes[index]!;
             const title = el.getAttribute("data-pie-export") || `insight-chart-${index + 1}`;
-            const safe = title.replace(/[^\w.-]+/g, "_").slice(0, 80);
+            const safe = safeExportFileName(title);
             try {
-                await downloadSvgChartAsPng(svg, `${safe}.png`);
+                await downloadChartCardAsPng(el, `insights_${scopePrefix}_${safe}.png`);
+                saved += 1;
+                if (index < nodes.length - 1) {
+                    await sleep(450);
+                }
             } catch {
-                /* skip failed chart */
+                failed += 1;
             }
-            index += 1;
+        }
+        setDownloadBusy(false);
+        if (saved === 0) {
+            setDownloadNotice("Could not export charts. Try again or use Chrome/Safari desktop.");
+        } else if (failed > 0) {
+            setDownloadNotice(`Downloaded ${saved} chart(s); ${failed} failed.`);
+        } else {
+            setDownloadNotice(
+                saved === 1
+                    ? "Downloaded 1 chart PNG (includes % labels and legend)."
+                    : `Downloaded ${saved} chart PNGs (includes % labels and legend).`,
+            );
         }
     };
 
@@ -269,10 +299,10 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
         >
             <motion.div
                 variants={itemVariants}
-                className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+                className="ps-premium-card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
             >
                 <div className="flex items-center gap-2">
-                    <div className="rounded-md bg-indigo-50 p-1.5 text-indigo-600">
+                    <div className="ps-premium-icon rounded-md p-1.5">
                         <SlidersHorizontal className="h-4 w-4" />
                     </div>
                     <div>
@@ -314,12 +344,16 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                     />
                     <button
                         type="button"
+                        disabled={downloadBusy}
                         onClick={() => void downloadAllPieCharts()}
-                        className="col-span-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 sm:col-span-2"
+                        className="col-span-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 disabled:opacity-60 sm:col-span-2"
                     >
                         <Download className="h-3.5 w-3.5" />
-                        Download pie charts (PNG)
+                        {downloadBusy ? "Preparing PNGs…" : "Download pie charts (PNG)"}
                     </button>
+                    {downloadNotice ? (
+                        <p className="col-span-full text-[11px] font-medium text-slate-600 sm:col-span-2">{downloadNotice}</p>
+                    ) : null}
                 </div>
             </motion.div>
 
@@ -330,13 +364,13 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                 <StatCard icon={<Vote className="h-4 w-4" />} label="Top Answer" value={topAnswer} color="purple" isText />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 2xl:grid-cols-3">
                 <PieChartCard exportSlug={`gender-${selectedScopeLabel}`} title={`Gender (${selectedScopeLabel})`} data={genderData} icon={<Users className="h-4 w-4 text-emerald-500" />} />
                 <PieChartCard exportSlug={`caste-${selectedScopeLabel}`} title={`Caste (${selectedScopeLabel})`} data={casteData} icon={<Users className="h-4 w-4 text-violet-500" />} />
                 <PieChartCard exportSlug={`education-${selectedScopeLabel}`} title={`Education (${selectedScopeLabel})`} data={educationData} icon={<Users className="h-4 w-4 text-sky-500" />} />
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
+            <div className="ps-premium-card p-4">
                 <div className="mb-3 flex items-center gap-2">
                     <HelpCircle className="h-4 w-4 text-indigo-500" />
                     <div>
@@ -356,7 +390,7 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                         No choice-style answers in this scope yet. Submit surveys or narrow the assembly / ward filter.
                     </p>
                 ) : (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                         {questionCharts.map(({ question, slices }) => (
                             <PieChartCard
                                 key={question.key}
@@ -370,6 +404,31 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                 )}
             </div>
         </motion.div>
+    );
+}
+
+function PieSideLegend({
+    data,
+    total,
+}: {
+    data: DistributionSlice[];
+    total: number;
+}) {
+    return (
+        <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 text-[11px] leading-snug sm:max-h-[300px]">
+            {data.map((entry, index) => (
+                    <li key={`${entry.name}-${index}`} className="flex gap-2">
+                        <span
+                            className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: COLORS[index % COLORS.length] }}
+                            aria-hidden
+                        />
+                        <span className="min-w-0 whitespace-normal font-medium leading-snug text-slate-700">
+                            {legendNameWithPercent(entry.name, entry.value, total, { truncate: false })}
+                        </span>
+                    </li>
+                ))}
+        </ul>
     );
 }
 
@@ -387,70 +446,66 @@ function PieChartCard({
     exportSlug?: string;
 }) {
     const total = data.reduce((sum, item) => sum + item.value, 0);
+    const sliceCount = data.length;
+    const minPercent = pieLabelMinPercent(sliceCount);
+    const chartHeight = compact ? 280 : 300;
+    const innerR = compact ? 52 : 58;
+    const outerR = compact ? 88 : 96;
 
     return (
         <motion.div
             variants={itemVariants}
             data-pie-export={exportSlug || title}
-            className={`rounded-lg bg-white shadow-sm ring-1 ring-gray-100 ${compact ? "p-2.5" : "p-3"}`}
+            data-pie-has-data={total > 0 ? "true" : "false"}
+            className={`ps-premium-card ${compact ? "min-h-[360px] p-4" : "min-h-[380px] p-4"}`}
         >
-            <div className="mb-2 flex items-start gap-1.5">
+            <div className="mb-3 flex items-start gap-2">
                 {icon}
-                <h3 className={`font-semibold text-gray-900 ${compact ? "text-[10px] leading-snug" : "text-xs"}`}>{title}</h3>
+                <h3 className={`font-semibold text-gray-900 ${compact ? "text-xs leading-snug" : "text-sm"}`}>{title}</h3>
             </div>
             {total === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-400">No data</p>
+                <p className="py-10 text-center text-sm text-slate-400">No data</p>
             ) : (
-                <div
-                    className={`w-full ${compact ? "h-52" : "h-56"}`}
-                    style={{ minHeight: compact ? 208 : 224 }}
-                >
-                    <ResponsiveContainer width="100%" height="100%">
-                        <PieChart margin={{ top: 4, right: 32, left: 32, bottom: 4 }}>
-                            <Pie
-                                data={data}
-                                cx="50%"
-                                cy="42%"
-                                innerRadius={compact ? 34 : 40}
-                                outerRadius={compact ? 58 : 68}
-                                paddingAngle={2}
-                                dataKey="value"
-                                nameKey="name"
-                                labelLine={pieLabelLine}
-                                label={renderPiePercentLabel}
-                            >
-                                {data.map((entry, index) => (
-                                    <Cell key={`${entry.name}-${index}`} fill={COLORS[index % COLORS.length]} />
-                                ))}
-                            </Pie>
-                            <Tooltip
-                                formatter={(value, _name, item) => {
-                                    const count = typeof value === "number" ? value : Number(value ?? 0);
-                                    const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-                                    return [`${count} (${pct}%)`, item.payload?.name ?? "Count"];
-                                }}
-                                contentStyle={{ borderRadius: "12px", border: "none", boxShadow: "0 10px 15px -3px rgb(0 0 0 / 0.1)", fontSize: 11 }}
-                            />
-                            <Legend
-                                verticalAlign="bottom"
-                                layout="horizontal"
-                                align="center"
-                                iconSize={10}
-                                wrapperStyle={{
-                                    fontSize: 11,
-                                    lineHeight: "15px",
-                                    paddingTop: 6,
-                                    maxHeight: compact ? 72 : 64,
-                                    overflowY: "auto",
-                                }}
-                                formatter={(value, entry) => {
-                                    const payload = entry.payload as DistributionSlice | undefined;
-                                    const count = payload?.value ?? 0;
-                                    return legendNameWithPercent(String(value), count, total);
-                                }}
-                            />
-                        </PieChart>
-                    </ResponsiveContainer>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
+                    <div className="w-full shrink-0 sm:w-[52%]" style={{ height: chartHeight, minHeight: chartHeight }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                            <PieChart margin={{ top: 8, right: 56, left: 4, bottom: 8 }}>
+                                <Pie
+                                    data={data}
+                                    cx="42%"
+                                    cy="50%"
+                                    innerRadius={innerR}
+                                    outerRadius={outerR}
+                                    paddingAngle={sliceCount > 8 ? 1 : 2}
+                                    dataKey="value"
+                                    nameKey="name"
+                                    labelLine={(props) => pieLabelLineRight(props, minPercent)}
+                                    label={(props) => renderPiePercentLabelRight(props, minPercent)}
+                                >
+                                    {data.map((entry, index) => (
+                                        <Cell key={`${entry.name}-${index}`} fill={COLORS[index % COLORS.length]} />
+                                    ))}
+                                </Pie>
+                                <Tooltip
+                                    formatter={(value, _name, item) => {
+                                        const count = typeof value === "number" ? value : Number(value ?? 0);
+                                        const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                                        return [`${count} (${pct}%)`, item.payload?.name ?? "Count"];
+                                    }}
+                                    contentStyle={{
+                                        borderRadius: "12px",
+                                        border: "none",
+                                        boxShadow: "0 10px 15px -3px rgb(0 0 0 / 0.1)",
+                                        fontSize: 12,
+                                    }}
+                                />
+                            </PieChart>
+                        </ResponsiveContainer>
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col border-slate-100 sm:border-l sm:pl-3">
+                        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Breakdown</p>
+                        <PieSideLegend data={data} total={total} />
+                    </div>
                 </div>
             )}
         </motion.div>
@@ -478,7 +533,7 @@ function StatCard({
     };
 
     return (
-        <motion.div variants={itemVariants} whileHover={{ y: -3 }} className="relative overflow-hidden rounded-lg bg-white p-2.5 shadow-sm ring-1 ring-gray-100">
+        <motion.div variants={itemVariants} className="ps-premium-stat relative overflow-hidden p-2.5">
             <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                     <p className="truncate text-[10px] font-medium text-gray-500">{label}</p>

@@ -15,10 +15,11 @@
   margin: 0 auto;
   border-radius: 1.5rem;
   overflow: hidden;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  background: linear-gradient(180deg, #ffffff 0%, #fafbfc 100%);
   box-shadow:
     0 4px 6px -1px rgba(15, 23, 42, 0.06),
+    0 28px 56px -20px rgba(99, 102, 241, 0.15),
     0 25px 50px -12px rgba(15, 23, 42, 0.18);
 }
 

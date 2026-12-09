@@ -11,6 +11,7 @@
     "axios": "^1.13.5",
     "clsx": "^2.1.1",
     "framer-motion": "^12.34.0",
+    "html-to-image": "^1.11.13",
     "lucide-react": "^0.564.0",
     "next": "latest",
     "react": "latest",

@@ -63,6 +63,7 @@ export default function AdminsTab() {
   const [contextAssembly, setContextAssembly] = useState(ALL_CONTEXT);
   const [sortMode, setSortMode] = useState<SortMode>("latest");
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingAdmin, setEditingAdmin] = useState<SurveyAdminRow | null>(null);
   const [actionId, setActionId] = useState<number | null>(null);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);

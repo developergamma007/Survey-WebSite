@@ -33,6 +33,11 @@ export function canDownloadVolunteerCsv(profile: SurveyorProfile | null | undefi
   return !isFieldSupervisor(profile);
 }
 
+export function canExportFieldRecords(profile: SurveyorProfile | null | undefined): boolean {
+  if (!profile || !isResponsesAdmin(profile)) return false;
+  return !isFieldSupervisor(profile);
+}
+
 export function canViewFieldRecordAudio(profile: SurveyorProfile | null | undefined): boolean {
   if (!profile || !isResponsesAdmin(profile)) return false;
   return Boolean(profile.is_platform_admin);

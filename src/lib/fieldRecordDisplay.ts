@@ -30,9 +30,13 @@ export function maskMobile(value: string): string {
   return `${"*".repeat(Math.max(0, digits.length - 4))}${digits.slice(-4)}`;
 }
 
+export function audioCaptureStatusText(row: SurveyResponseRow): string {
+  return hasSurveyAudio(row) ? "Captured" : "Not Captured";
+}
+
 export function supervisorCellText(row: SurveyResponseRow, col: RecordColumn): string {
   if (col.key === "audio") {
-    return hasSurveyAudio(row) ? "Audio Captured" : "Audio Not Captured";
+    return audioCaptureStatusText(row);
   }
   if (col.key === "geotag") {
     return row.latitude != null && row.longitude != null ? "Location Captured" : "Location Not Captured";
@@ -41,14 +45,14 @@ export function supervisorCellText(row: SurveyResponseRow, col: RecordColumn): s
     const raw = getRecordCellValue(row, col.key, col.legacyKeys);
     return maskMobile(raw);
   }
-  if (!SUPERVISOR_VISIBLE.has(col.key)) {
-    const val = getRecordCellValue(row, col.key, col.legacyKeys);
-    return val?.trim() ? "Data Entered: 1" : "Data Not Entered: 0";
-  }
   if (col.isDynamic) {
     const dynamic = parseDynamicAnswers(row.dynamic_answers);
     const val = dynamic[col.key] ?? dynamic[col.label] ?? "";
-    return val?.trim() ? "Data Entered: 1" : "Data Not Entered: 0";
+    return val?.trim() ? "1" : "0";
+  }
+  if (!SUPERVISOR_VISIBLE.has(col.key)) {
+    const val = getRecordCellValue(row, col.key, col.legacyKeys);
+    return val?.trim() ? "1" : "0";
   }
   return getRecordCellValue(row, col.key, col.legacyKeys);
 }

@@ -3,11 +3,14 @@
 import { useState, useRef, useEffect } from "react";
 import { ChevronDown, Search, Check } from "lucide-react";
 import { cn } from "@/lib/utils"; // Assuming a lib/utils.ts exists or I will create it
+import { matchesBoothDropdownSearch } from "@/lib/boothDisplay";
 
 interface Option {
     id: number | string;
     label: string;
     subLabel?: string;
+    /** Extra tokens for search (e.g. booth number when not in label). */
+    searchText?: string;
 }
 
 interface CustomDropdownProps {
@@ -17,6 +20,7 @@ interface CustomDropdownProps {
     placeholder: string;
     label?: string;
     disabled?: boolean;
+    searchPlaceholder?: string;
 }
 
 export default function CustomDropdown({
@@ -26,6 +30,7 @@ export default function CustomDropdown({
     placeholder,
     label,
     disabled = false,
+    searchPlaceholder = "Search…",
 }: CustomDropdownProps) {
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState("");
@@ -34,10 +39,12 @@ export default function CustomDropdown({
     const selectedOption = options.find((opt) => opt.id === value);
 
     const filteredOptions = options.filter((opt) => {
-        const label = String(opt?.label || "").toLowerCase();
-        const subLabel = String(opt?.subLabel || "").toLowerCase();
-        const searchTerm = String(search || "").toLowerCase();
-        return label.includes(searchTerm) || subLabel.includes(searchTerm);
+        const haystack = [
+            String(opt?.label || ""),
+            String(opt?.subLabel || ""),
+            String(opt?.searchText || ""),
+        ].join(" ");
+        return matchesBoothDropdownSearch(haystack, search);
     });
 
     useEffect(() => {
@@ -73,12 +80,7 @@ export default function CustomDropdown({
                             <input
                                 autoFocus
                                 type="text"
-                                placeholder="Search..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                className="w-full bg-transparent py-1.5 text-sm font-medium outline-none placeholder:text-slate-400"
-                            />
-                        </div>
+                                placeholder={searchPlaceholder}
                         <div className="max-h-60 overflow-y-auto p-1 custom-scrollbar">
                             {filteredOptions.length > 0 ? (
                                 filteredOptions.map((opt) => (

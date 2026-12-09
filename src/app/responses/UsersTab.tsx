@@ -2,8 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import TablePagination from "@/components/TablePagination";
-import { API_BASE_URL } from "@/lib/config";
-import { fetchSurveyUsersPage, type SurveyUserRow } from "@/lib/surveyUsersApi";
+import {
+  deleteSurveyUser,
+  fetchSurveyUsersPage,
+  patchSurveyUser,
+  type SurveyUserRow,
+} from "@/lib/surveyUsersApi";
 
 type UserSort = "name-asc" | "name-desc" | "newest" | "oldest";
 

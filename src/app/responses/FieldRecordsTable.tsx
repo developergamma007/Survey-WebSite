@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import TablePagination from "@/components/TablePagination";
 import { fetchAllSurveyResponses, fetchSurveyResponsesPage } from "@/lib/responsesApi";
-import { Download, MapPin, Trash2 } from "lucide-react";
+import ColumnFilterMenu from "@/components/ColumnFilterMenu";
+import { countActiveColumnFilters, type ColumnFiltersState } from "@/lib/columnFilters";
+import { fetchFieldRecordsColumnValues } from "@/lib/columnFiltersApi";
+import { Download, Filter, MapPin, Trash2, X } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
 import { FieldRecordAudio } from "@/components/FieldRecordAudio";
 import WardFilterSelect, { singleFieldRecordsRealWardFromValue } from "./WardFilterSelect";
@@ -16,14 +19,20 @@ import {
 } from "@/lib/surveyFieldKeys";
 import { exportRecordsExcel } from "@/lib/surveyAudioExport";
 import { questionAnswerKey, questionColumnLabel } from "@/lib/surveyText";
-import { canMutateFieldRecords, canViewFieldRecordAudio } from "@/lib/adminUsers";
+import { canExportFieldRecords, canMutateFieldRecords, canViewFieldRecordAudio } from "@/lib/adminUsers";
+import { filterWardsForAdmin } from "@/lib/adminAssemblyScope";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
 import { MULTI_FILTER_ALL, type MultiFilterValue } from "@/lib/multiScopeFilter";
-import { isFieldSupervisorProfile, supervisorCellClass, supervisorCellText } from "@/lib/fieldRecordDisplay";
+import {
+  audioCaptureStatusText,
+  isFieldSupervisorProfile,
+  supervisorCellClass,
+  supervisorCellText,
+} from "@/lib/fieldRecordDisplay";
 
 const DEFAULT_PAGE_SIZE = 50;
 
-type Ward = { id: number; ward_name_en: string };
+type Ward = { id: number; ward_name_en: string; assembly_no?: number | null };
 type WardQuestion = { id: number; text: string; options: string };
 type ReviewFilter = "all" | "approved" | "rejected" | "pending";
 
@@ -42,36 +51,57 @@ function columnClassName(key: string, isDynamic?: boolean): string {
 }
 
 const GEOTAG_COL_PX = 200;
-const geotagCellStyle: CSSProperties = {
-  width: GEOTAG_COL_PX,
-  minWidth: GEOTAG_COL_PX,
-  maxWidth: GEOTAG_COL_PX,
-  paddingLeft: 16,
-  paddingRight: 16,
-  textAlign: "center",
-  boxSizing: "border-box",
-};
 
-function columnWidthStyle(key: string): CSSProperties | undefined {
-  if (key === "id") return { width: 80 };
-  if (key === "audio") return { width: 300 };
-  if (key === "geotag") return { width: GEOTAG_COL_PX };
-  return undefined;
+function columnWidthStyle(key: string, isDynamic?: boolean, useAudioPlayerColumn = true): CSSProperties {
+  if (key === "id") return { width: 80, minWidth: 80, maxWidth: 80 };
+  if (key === "audio") {
+    if (!useAudioPlayerColumn) {
+      return { width: 120, minWidth: 120, maxWidth: 140 };
+    }
+    return { width: 300, minWidth: 300, maxWidth: 300 };
+  }
+  if (key === "geotag") {
+    return {
+      width: GEOTAG_COL_PX,
+      minWidth: GEOTAG_COL_PX,
+      maxWidth: GEOTAG_COL_PX,
+    };
+  }
+  if (
+    key === "village" ||
+    key === "voter_of_constituency" ||
+    key === "polling_station" ||
+    key === "assembly_col" ||
+    isDynamic
+  ) {
+    return { width: 200, minWidth: 160, maxWidth: 220 };
+  }
+  return { width: 128, minWidth: 108, maxWidth: 180 };
 }
 
-function cellStyle(key: string): CSSProperties | undefined {
-  if (key === "geotag") return geotagCellStyle;
-  return undefined;
+function cellStyle(key: string, isDynamic?: boolean): CSSProperties {
+  const base = columnWidthStyle(key, isDynamic);
+  if (key === "geotag") {
+    return {
+      ...base,
+      paddingLeft: 16,
+      paddingRight: 16,
+      textAlign: "center",
+    };
+  }
+  return base;
 }
 
 function RecordCell({
   row,
   col,
   supervisorMode,
+  audioPlayerMode,
 }: {
   row: SurveyResponseRow;
   col: RecordColumn;
   supervisorMode: boolean;
+  audioPlayerMode: boolean;
 }) {
   if (supervisorMode) {
     const text = supervisorCellText(row, col);
@@ -83,7 +113,20 @@ function RecordCell({
   }
 
   if (col.key === "id") return <span className="ps-cell-id">{row.id}</span>;
-  if (col.key === "audio") return <FieldRecordAudio surveyId={row.id} hasAudio={hasSurveyAudio(row)} />;
+  if (col.key === "audio") {
+    if (!audioPlayerMode) {
+      const text = audioCaptureStatusText(row);
+      return (
+        <span
+          className={`ps-cell-text ${hasSurveyAudio(row) ? "text-emerald-700 font-semibold" : "text-red-600 font-semibold"}`}
+          title={text}
+        >
+          {text}
+        </span>
+      );
+    }
+    return <FieldRecordAudio surveyId={row.id} hasAudio={hasSurveyAudio(row)} />;
+  }
   if (col.key === "geotag") {
     if (row.latitude != null && row.longitude != null) {
       return (
@@ -112,23 +155,72 @@ function RecordCell({
   );
 }
 
+type ReviewStatus = "approved" | "rejected" | "pending";
+
+function normalizeReviewStatus(status: string | null | undefined): ReviewStatus {
+  const value = (status || "pending").trim().toLowerCase();
+  if (value === "approved" || value === "rejected") return value;
+  return "pending";
+}
+
 function rowReviewClass(status: string | null | undefined): string {
-  if (status === "approved") return "bg-emerald-50/80";
-  if (status === "rejected") return "bg-red-50/80";
-  return "";
+  const value = normalizeReviewStatus(status);
+  if (value === "approved") return "is-review-approved";
+  if (value === "rejected") return "is-review-rejected";
+  return "is-review-pending";
+}
+
+function ReviewActionCell({
+  status,
+  onApprove,
+  onReject,
+}: {
+  status: string | null | undefined;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  const value = normalizeReviewStatus(status);
+  if (value === "approved") {
+    return (
+      <span className="inline-flex rounded-md bg-emerald-700/10 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-900">
+        Approved
+      </span>
+    );
+  }
+  if (value === "rejected") {
+    return (
+      <span className="inline-flex rounded-md bg-red-700/10 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-red-900">
+        Rejected
+      </span>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900" onClick={onApprove}>
+        Approve
+      </button>
+      <button type="button" className="ml-2 text-[10px] font-bold text-red-700 hover:text-red-900" onClick={onReject}>
+        Reject
+      </button>
+    </>
+  );
 }
 
 export default function FieldRecordsTable({ onRefresh }: Props) {
   const adminProfile = useAdminDashboardProfile();
   const supervisorMode = isFieldSupervisorProfile(adminProfile);
-  const showAudio = canViewFieldRecordAudio(adminProfile);
+  const audioPlayerMode = canViewFieldRecordAudio(adminProfile);
   const canMutate = canMutateFieldRecords(adminProfile);
+  const canExport = canExportFieldRecords(adminProfile);
   const [wards, setWards] = useState<Ward[]>([]);
   const [wardFilter, setWardFilter] = useState<MultiFilterValue>(MULTI_FILTER_ALL);
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all");
   const [durMin, setDurMin] = useState("");
   const [durMax, setDurMax] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [rowById, setRowById] = useState<Map<number, SurveyResponseRow>>(() => new Map());
+  const [selectionFilterActive, setSelectionFilterActive] = useState(false);
+  const [pinnedSelectionIds, setPinnedSelectionIds] = useState<Set<number>>(() => new Set());
   const [wardQuestions, setWardQuestions] = useState<WardQuestion[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [responses, setResponses] = useState<SurveyResponseRow[]>([]);
@@ -141,8 +233,11 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
   const [loadingRows, setLoadingRows] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const activeColumnFilterCount = countActiveColumnFilters(columnFilters);
+  const token = () => (typeof window !== "undefined" ? localStorage.getItem("token") : null);
 
   useEffect(() => {
     fetch(`${API_BASE_URL}/api/wards`)
@@ -153,10 +248,15 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
       .catch(() => setWards([]));
   }, []);
 
+  const scopedWards = useMemo(
+    () => filterWardsForAdmin(wards, adminProfile),
+    [wards, adminProfile],
+  );
+
   const singleWardForQuestions = singleFieldRecordsRealWardFromValue(wardFilter);
 
   useEffect(() => {
-    if (!singleWardForQuestions || supervisorMode) {
+    if (!singleWardForQuestions) {
       setWardQuestions([]);
       return;
     }
@@ -169,24 +269,17 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
   }, [singleWardForQuestions, supervisorMode]);
 
   const dynamicColumns: RecordColumn[] = useMemo(() => {
-    if (!singleWardForQuestions || supervisorMode) return [];
+    if (!singleWardForQuestions) return [];
     return wardQuestions.map((question) => {
       const key = questionAnswerKey(question.text);
       return { key, label: questionColumnLabel(question.text), isDynamic: true, legacyKeys: key !== question.text ? [question.text] : [] };
     });
   }, [singleWardForQuestions, wardQuestions, supervisorMode]);
 
-  const baseColumns = useMemo(() => {
-    let cols = showAudio && !supervisorMode
-      ? BASE_RECORD_COLUMNS
-      : BASE_RECORD_COLUMNS.filter((c) => c.key !== "audio" || supervisorMode);
-    if (supervisorMode) {
-      cols = cols.filter((c) => c.key !== "audio" || true);
-    }
-    return cols;
-  }, [showAudio, supervisorMode]);
+  const baseColumns = useMemo(() => BASE_RECORD_COLUMNS, []);
 
   const visibleColumns = useMemo(() => [...baseColumns, ...dynamicColumns], [baseColumns, dynamicColumns]);
+  const useAudioPlayerColumn = audioPlayerMode && !supervisorMode;
 
   const reloadPage = useCallback(async () => {
     const t = typeof window !== "undefined" ? localStorage.getItem("token") : null;
@@ -199,6 +292,7 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
         reviewFilter,
         durMin,
         durMax,
+        columnFilters,
         limit: pageSize,
         offset,
       });
@@ -212,7 +306,41 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
     } finally {
       setLoadingRows(false);
     }
-  }, [wardFilter, reviewFilter, durMin, durMax, pageSize, offset]);
+  }, [wardFilter, reviewFilter, durMin, durMax, columnFilters, pageSize, offset]);
+
+  const fetchColumnValues = useCallback(
+    (columnKey: string) => async (args: { search: string; offset: number }) => {
+      const t = token();
+      if (!t) return { items: [] as string[], total: 0 };
+      const page = await fetchFieldRecordsColumnValues(t, {
+        column: columnKey,
+        search: args.search,
+        offset: args.offset,
+        wardFilter,
+        reviewFilter,
+        durMin,
+        durMax,
+        columnFilters,
+      });
+      return { items: page.items, total: page.total };
+    },
+    [wardFilter, reviewFilter, durMin, durMax, columnFilters],
+  );
+
+  const updateColumnFilter = (columnKey: string, values: string[]) => {
+    setColumnFilters((prev) => {
+      const next = { ...prev };
+      if (values.length) next[columnKey] = values;
+      else delete next[columnKey];
+      return next;
+    });
+    setOffset(0);
+  };
+
+  const clearAllColumnFilters = () => {
+    setColumnFilters({});
+    setOffset(0);
+  };
 
   useEffect(() => {
     void reloadPage();
@@ -221,21 +349,48 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
   useEffect(() => {
     setOffset(0);
     setSelectedIds(new Set());
+    setRowById(new Map());
+    setSelectionFilterActive(false);
+    setPinnedSelectionIds(new Set());
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [wardFilter, reviewFilter, durMin, durMax, pageSize]);
+  }, [wardFilter, reviewFilter, durMin, durMax, columnFilters, pageSize]);
 
-  const token = () => (typeof window !== "undefined" ? localStorage.getItem("token") : null);
+  useEffect(() => {
+    if (selectedIds.size === 0) return;
+    setRowById((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const row of responses) {
+        if (selectedIds.has(row.id) && next.get(row.id) !== row) {
+          next.set(row.id, row);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [responses, selectedIds]);
 
   const patchReview = async (id: number, review_status: string) => {
     const t = token();
     if (!t) return;
-    await fetch(`${API_BASE_URL}/api/responses/${id}/review`, {
-      method: "PATCH",
-      headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ review_status }),
-    });
-    await reloadPage();
-    onRefresh?.();
+    const previous = responses;
+    setResponses((rows) =>
+      rows.map((row) => (row.id === id ? { ...row, review_status } : row)),
+    );
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/responses/${id}/review`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ review_status }),
+      });
+      if (!res.ok) {
+        throw new Error("review_failed");
+      }
+      onRefresh?.();
+    } catch {
+      setResponses(previous);
+      setFetchError("Could not update review status");
+    }
   };
 
   const deleteSelected = async () => {
@@ -249,6 +404,9 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
       body: JSON.stringify({ ids: Array.from(selectedIds) }),
     });
     setSelectedIds(new Set());
+    setSelectionFilterActive(false);
+    setPinnedSelectionIds(new Set());
+    setRowById(new Map());
     await reloadPage();
     onRefresh?.();
   };
@@ -263,6 +421,7 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
         reviewFilter,
         durMin,
         durMax,
+        columnFilters,
       });
       await exportRecordsExcel(allRows, visibleColumns, "field-records.xlsx");
     } finally {
@@ -271,45 +430,106 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
   };
 
   const toggleRow = (id: number) => {
+    const row = responses.find((r) => r.id === id);
+    const willSelect = !selectedIds.has(id);
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (willSelect) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    setRowById((prev) => {
+      const next = new Map(prev);
+      if (willSelect) {
+        if (row) next.set(id, row);
+      } else {
+        next.delete(id);
+      }
       return next;
     });
   };
 
+  const applySelectionFilter = () => {
+    if (selectedIds.size === 0) return;
+    setPinnedSelectionIds(new Set(selectedIds));
+    setSelectionFilterActive(true);
+    setOffset(0);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
+  const removeSelectionFilter = () => {
+    setSelectionFilterActive(false);
+    setPinnedSelectionIds(new Set());
+    scrollRef.current?.scrollTo({ top: 0 });
+    void reloadPage();
+  };
+
+  const displayResponses = useMemo(() => {
+    if (!selectionFilterActive) return responses;
+    const rows: SurveyResponseRow[] = [];
+    for (const id of Array.from(pinnedSelectionIds)) {
+      const row = responses.find((r) => r.id === id) ?? rowById.get(id);
+      if (row) rows.push(row);
+    }
+    rows.sort((a, b) => b.id - a.id);
+    return rows;
+  }, [selectionFilterActive, responses, pinnedSelectionIds, rowById]);
+
+  const displayTotal = selectionFilterActive ? displayResponses.length : total;
+
   return (
     <div className="ps-field-records">
       <div className="ps-field-records-toolbar flex-wrap gap-2">
-        <div className="ps-field-records-toolbar-left flex-wrap gap-2">
-          <span className="ps-field-records-label">Ward/Assembly</span>
-          <WardFilterSelect
-            wards={wards}
-            value={wardFilter}
-            onChange={setWardFilter}
-            unassignedAssemblyCount={unassignedAssemblyCount}
-            unassignedWardCount={unassignedWardCount}
-            totalCount={scopedTotal}
-          />
-          <select
-            className="rounded-md border border-slate-200 px-2 py-1.5 text-xs font-semibold"
-            value={reviewFilter}
-            onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
-          >
-            <option value="all">All reviews</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-            <option value="pending">Pending</option>
-          </select>
-          <label className="text-[10px] font-semibold text-slate-500">
-            Duration min (sec)
-            <input className="ml-1 w-16 rounded border px-1 py-0.5 text-xs" value={durMin} onChange={(e) => setDurMin(e.target.value)} />
-          </label>
-          <label className="text-[10px] font-semibold text-slate-500">
-            max (sec)
-            <input className="ml-1 w-16 rounded border px-1 py-0.5 text-xs" value={durMax} onChange={(e) => setDurMax(e.target.value)} />
-          </label>
+        <div className="ps-field-records-toolbar-left flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="ps-field-records-label">Ward/Assembly</span>
+            <WardFilterSelect
+              wards={scopedWards}
+              value={wardFilter}
+              onChange={setWardFilter}
+              unassignedAssemblyCount={unassignedAssemblyCount}
+              unassignedWardCount={unassignedWardCount}
+              totalCount={scopedTotal}
+            />
+            <select
+              className="rounded-md border border-slate-200 px-2 py-1.5 text-xs font-semibold"
+              value={reviewFilter}
+              onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
+            >
+              <option value="all">All reviews</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="pending">Pending</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="ps-field-records-label">Duration</span>
+            <label className="flex items-center gap-1 text-xs font-semibold text-slate-600">
+              min (sec)
+              <input
+                className="w-20 rounded-md border border-slate-200 px-1.5 py-1 text-xs font-semibold"
+                value={durMin}
+                onChange={(e) => setDurMin(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-1 text-xs font-semibold text-slate-600">
+              max (sec)
+              <input
+                className="w-20 rounded-md border border-slate-200 px-1.5 py-1 text-xs font-semibold"
+                value={durMax}
+                onChange={(e) => setDurMax(e.target.value)}
+              />
+            </label>
+          </div>
+          {activeColumnFilterCount > 0 ? (
+            <button
+              type="button"
+              onClick={clearAllColumnFilters}
+              className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900"
+            >
+              Clear all column filters ({activeColumnFilterCount})
+            </button>
+          ) : null}
         </div>
         <div className="flex gap-2">
           {canMutate && selectedIds.size > 0 ? (
@@ -318,17 +538,59 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
               Delete ({selectedIds.size})
             </button>
           ) : null}
-          <button type="button" onClick={() => void handleExport()} disabled={exporting} className="ps-field-records-export disabled:opacity-50">
-            <Download size={14} />
-            {exporting ? "Exporting…" : "Export Excel"}
-          </button>
+          {canExport ? (
+            <button type="button" onClick={() => void handleExport()} disabled={exporting} className="ps-field-records-export disabled:opacity-50">
+              <Download size={14} />
+              {exporting ? "Exporting…" : "Export Excel"}
+            </button>
+          ) : null}
         </div>
       </div>
 
       <p className="ps-field-records-meta">
-        {loadingRows ? "Loading records…" : fetchError ? fetchError : `${total} matching record(s)`}
+        {loadingRows
+          ? "Loading records…"
+          : fetchError
+            ? fetchError
+            : selectionFilterActive
+              ? `Showing ${displayTotal} selected record(s) — ward/assembly filter unchanged`
+              : `${total} matching record(s)`}
         {loadingQuestions && singleWardForQuestions ? " — loading ward questions…" : ""}
       </p>
+
+      {canMutate && (selectedIds.size > 0 || selectionFilterActive) ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/80 px-3 py-2">
+          {selectionFilterActive ? (
+            <>
+              <span className="text-[11px] font-semibold text-indigo-900">
+                Viewing {pinnedSelectionIds.size} row(s) from your selection
+              </span>
+              <button
+                type="button"
+                onClick={removeSelectionFilter}
+                className="ps-field-records-export border-indigo-200 text-indigo-800"
+              >
+                <X size={14} />
+                Remove selection filter
+              </button>
+            </>
+          ) : selectedIds.size > 0 ? (
+            <>
+              <span className="text-[11px] font-semibold text-indigo-900">
+                {selectedIds.size} row(s) selected
+              </span>
+              <button
+                type="button"
+                onClick={applySelectionFilter}
+                className="ps-field-records-export border-indigo-200 bg-white text-indigo-800"
+              >
+                <Filter size={14} />
+                Apply filter
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="ps-field-records-table-shell">
         <div ref={scrollRef} className="ps-field-records-table-scroll">
@@ -336,19 +598,36 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
             <colgroup>
               {canMutate ? <col style={{ width: 36 }} /> : null}
               {visibleColumns.map((col) => (
-                <col key={col.key} className={columnClassName(col.key, col.isDynamic)} style={columnWidthStyle(col.key)} />
+                <col
+                  key={col.key}
+                  className={columnClassName(col.key, col.isDynamic)}
+                  style={columnWidthStyle(col.key, col.isDynamic, useAudioPlayerColumn)}
+                />
               ))}
               {canMutate ? <col style={{ width: 140 }} /> : null}
             </colgroup>
             <thead>
               <tr>
-                {canMutate ? <th scope="col" /> : null}
+                {canMutate ? <th scope="col" className="ps-col-select" /> : null}
                 {visibleColumns.map((col) => (
-                  <th key={col.key} scope="col" title={col.label} className={columnClassName(col.key, col.isDynamic)} style={cellStyle(col.key)}>
-                    <span className="ps-th-label">{col.label}</span>
+                  <th
+                    key={col.key}
+                    scope="col"
+                    className={columnClassName(col.key, col.isDynamic)}
+                    style={cellStyle(col.key, col.isDynamic)}
+                  >
+                    <ColumnFilterMenu
+                      columnKey={col.key}
+                      label={col.label}
+                      selected={columnFilters[col.key] ?? []}
+                      onChange={(values) => updateColumnFilter(col.key, values)}
+                      fetchPage={fetchColumnValues(col.key)}
+                      disabled={loadingRows}
+                      tone="light"
+                    />
                   </th>
                 ))}
-                {canMutate ? <th scope="col">Review</th> : null}
+                {canMutate ? <th scope="col" className="ps-col-review">Review</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -358,18 +637,18 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
                     Loading…
                   </td>
                 </tr>
-              ) : responses.length === 0 ? (
+              ) : displayResponses.length === 0 ? (
                 <tr>
                   <td colSpan={visibleColumns.length + (canMutate ? 2 : 0)} className="ps-field-records-empty">
-                    No records match this filter.
+                    {selectionFilterActive ? "No selected rows to show." : "No records match this filter."}
                   </td>
                 </tr>
               ) : (
                 <>
-                  {responses.map((row) => (
+                  {displayResponses.map((row) => (
                     <tr key={row.id} className={rowReviewClass(row.review_status)}>
                       {canMutate ? (
-                        <td>
+                        <td className="ps-col-select">
                           <input
                             type="checkbox"
                             checked={selectedIds.has(row.id)}
@@ -379,18 +658,26 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
                         </td>
                       ) : null}
                       {visibleColumns.map((col) => (
-                        <td key={`${row.id}-${col.key}`} className={columnClassName(col.key, col.isDynamic)} style={cellStyle(col.key)}>
-                          <RecordCell row={row} col={col} supervisorMode={supervisorMode} />
+                        <td
+                          key={`${row.id}-${col.key}`}
+                          className={columnClassName(col.key, col.isDynamic)}
+                          style={cellStyle(col.key, col.isDynamic)}
+                        >
+                          <RecordCell
+                            row={row}
+                            col={col}
+                            supervisorMode={supervisorMode}
+                            audioPlayerMode={audioPlayerMode}
+                          />
                         </td>
                       ))}
                       {canMutate ? (
-                        <td className="whitespace-nowrap">
-                          <button type="button" className="text-[10px] font-bold text-emerald-700" onClick={() => patchReview(row.id, "approved")}>
-                            Approve
-                          </button>
-                          <button type="button" className="ml-2 text-[10px] font-bold text-red-700" onClick={() => patchReview(row.id, "rejected")}>
-                            Reject
-                          </button>
+                        <td className="ps-col-review whitespace-nowrap">
+                          <ReviewActionCell
+                            status={row.review_status}
+                            onApprove={() => void patchReview(row.id, "approved")}
+                            onReject={() => void patchReview(row.id, "rejected")}
+                          />
                         </td>
                       ) : null}
                     </tr>
@@ -401,14 +688,19 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
           </table>
         </div>
         <TablePagination
-          total={total}
-          offset={offset}
-          pageSize={pageSize}
-          onPageChange={setOffset}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setOffset(0);
-          }}
+          total={displayTotal}
+          offset={selectionFilterActive ? 0 : offset}
+          pageSize={selectionFilterActive ? Math.max(displayTotal, 1) : pageSize}
+          onPageChange={selectionFilterActive ? () => {} : setOffset}
+          onPageSizeChange={
+            selectionFilterActive
+              ? undefined
+              : (size) => {
+                  setPageSize(size);
+                  setOffset(0);
+                }
+          }
+          pageSizeOptions={[25, 50, 100]}
         />
       </div>
     </div>

@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
-import { fetchSurveyAudioUrl, hasSurveyAudio } from "@/lib/audioRecording";
+import {
+  fetchSurveyAudioBlobUrl,
+  fetchSurveyAudioUrl,
+  hasSurveyAudio,
+} from "@/lib/audioRecording";
 import { claimFieldAudioPlayback, releaseFieldAudioPlayback } from "@/lib/fieldAudioSession";
 
 type Props = {
@@ -18,10 +22,28 @@ function formatTime(seconds: number) {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+/** Browser WebM / presigned streams often report NaN or 0 until fully buffered. */
+export function readPlaybackDuration(audio: HTMLAudioElement): number {
+  const raw = audio.duration;
+  if (Number.isFinite(raw) && raw > 0) return raw;
+  if (audio.seekable.length > 0) {
+    const end = audio.seekable.end(audio.seekable.length - 1);
+    if (Number.isFinite(end) && end > 0) return end;
+  }
+  return 0;
+}
+
+function syncDuration(audio: HTMLAudioElement, setDuration: (n: number) => void) {
+  const next = readPlaybackDuration(audio);
+  if (next > 0) setDuration(next);
+}
+
 export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const blobUrlRef = useRef<string | null>(null);
+  const blobLoadRef = useRef<Promise<string | null> | null>(null);
 
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -51,13 +73,105 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
   }, [surveyId, hasAudio]);
 
   useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
+    };
+  }, [surveyId]);
+
+  const ensureBlobSrc = useCallback(async (): Promise<boolean> => {
+    if (blobUrlRef.current) {
+      if (audioRef.current && audioRef.current.src !== blobUrlRef.current) {
+        const resumeAt = audioRef.current.currentTime;
+        const wasPlaying = !audioRef.current.paused;
+        setSrc(blobUrlRef.current);
+        await new Promise<void>((resolve) => {
+          const el = audioRef.current;
+          if (!el) {
+            resolve();
+            return;
+          }
+          const onReady = () => {
+            el.removeEventListener("loadedmetadata", onReady);
+            resolve();
+          };
+          el.addEventListener("loadedmetadata", onReady);
+          el.load();
+        });
+        if (audioRef.current) {
+          audioRef.current.currentTime = resumeAt;
+          syncDuration(audioRef.current, setDuration);
+          if (wasPlaying) {
+            try {
+              await audioRef.current.play();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+      return true;
+    }
+
+    if (!blobLoadRef.current) {
+      blobLoadRef.current = fetchSurveyAudioBlobUrl(surveyId)
+        .then((url) => {
+          blobUrlRef.current = url;
+          return url;
+        })
+        .catch(() => null)
+        .finally(() => {
+          blobLoadRef.current = null;
+        });
+    }
+
+    const url = await blobLoadRef.current;
+    if (!url) {
+      setError(true);
+      return false;
+    }
+
+    const resumeAt = audioRef.current?.currentTime ?? 0;
+    const wasPlaying = audioRef.current ? !audioRef.current.paused : false;
+    setSrc(url);
+    await new Promise<void>((resolve) => {
+      const el = audioRef.current;
+      if (!el) {
+        resolve();
+        return;
+      }
+      const onReady = () => {
+        el.removeEventListener("loadedmetadata", onReady);
+        resolve();
+      };
+      el.addEventListener("loadedmetadata", onReady);
+      el.load();
+    });
+    if (audioRef.current) {
+      audioRef.current.currentTime = resumeAt;
+      syncDuration(audioRef.current, setDuration);
+      if (wasPlaying) {
+        try {
+          await audioRef.current.play();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return readPlaybackDuration(audioRef.current!) > 0;
+  }, [surveyId]);
+
+  useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !src) return;
 
     const onTime = () => {
       if (!draggingRef.current) setCurrent(audio.currentTime);
     };
-    const onMeta = () => setDuration(audio.duration || 0);
+    const onMeta = () => syncDuration(audio, setDuration);
+    const onProgress = () => syncDuration(audio, setDuration);
     const onEnded = () => {
       setPlaying(false);
       setCurrent(0);
@@ -78,19 +192,22 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
     audio.addEventListener("timeupdate", onTime);
     audio.addEventListener("loadedmetadata", onMeta);
     audio.addEventListener("durationchange", onMeta);
+    audio.addEventListener("progress", onProgress);
     audio.addEventListener("ended", onEnded);
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
+    syncDuration(audio, setDuration);
 
     return () => {
       audio.removeEventListener("timeupdate", onTime);
       audio.removeEventListener("loadedmetadata", onMeta);
       audio.removeEventListener("durationchange", onMeta);
+      audio.removeEventListener("progress", onProgress);
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
     };
-  }, [src, surveyId]);
+  }, [src, surveyId, ensureBlobSrc]);
 
   useEffect(() => {
     return () => {
@@ -98,38 +215,43 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
     };
   }, [surveyId]);
 
-  const seekFromClientX = useCallback((clientX: number) => {
-    const audio = audioRef.current;
-    const track = trackRef.current;
-    if (!audio || !track || duration <= 0) return;
-    const rect = track.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const next = ratio * duration;
-    audio.currentTime = next;
-    setCurrent(next);
-  }, [duration]);
+  const seekFromClientX = useCallback(
+    (clientX: number) => {
+      const audio = audioRef.current;
+      const track = trackRef.current;
+      if (!audio || !track) return;
+      const dur = readPlaybackDuration(audio) || duration;
+      if (dur <= 0) {
+        void ensureBlobSrc().then((ok) => {
+          if (!ok) return;
+          seekFromClientX(clientX);
+        });
+        return;
+      }
+      const rect = track.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const next = ratio * dur;
+      audio.currentTime = next;
+      setCurrent(next);
+    },
+    [duration, ensureBlobSrc],
+  );
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    const onPointerMove = (e: PointerEvent) => {
       if (!draggingRef.current) return;
       seekFromClientX(e.clientX);
     };
-    const onTouchMove = (e: TouchEvent) => {
-      if (!draggingRef.current || !e.touches[0]) return;
-      seekFromClientX(e.touches[0].clientX);
-    };
-    const onUp = () => {
+    const onPointerUp = () => {
       draggingRef.current = false;
     };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("touchmove", onTouchMove, { passive: true });
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("touchend", onUp);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
     return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("touchend", onUp);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
     };
   }, [seekFromClientX]);
 
@@ -141,6 +263,13 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
         audio.pause();
         releaseFieldAudioPlayback(surveyId);
       } else {
+        if (readPlaybackDuration(audio) <= 0) {
+          const ok = await ensureBlobSrc();
+          if (!ok) {
+            setError(true);
+            return;
+          }
+        }
         claimFieldAudioPlayback(surveyId, () => {
           audio.pause();
           setPlaying(false);
@@ -169,11 +298,11 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
     );
   }
 
-  const progress = duration > 0 ? (current / duration) * 100 : 0;
+  const progress = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
 
   return (
     <div className="ps-audio-cell">
-      <audio ref={audioRef} preload="metadata" src={src} className="ps-audio-hidden" />
+      <audio ref={audioRef} preload="auto" src={src} className="ps-audio-hidden" />
       <button
         type="button"
         className={`ps-audio-play-btn${playing ? " is-playing" : ""}`}
@@ -191,21 +320,38 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
           aria-valuemax={duration}
           aria-valuenow={current}
           aria-label="Audio position"
+          tabIndex={0}
           style={{ touchAction: "none" }}
           onPointerDown={(e) => {
+            if (e.button !== 0 && e.pointerType === "mouse") return;
             e.preventDefault();
             draggingRef.current = true;
-            (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-            seekFromClientX(e.clientX);
-          }}
-          onPointerMove={(e) => {
-            if (!draggingRef.current) return;
-            e.preventDefault();
+            trackRef.current?.setPointerCapture(e.pointerId);
             seekFromClientX(e.clientX);
           }}
           onPointerUp={(e) => {
             draggingRef.current = false;
-            (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+            if (trackRef.current?.hasPointerCapture(e.pointerId)) {
+              trackRef.current.releasePointerCapture(e.pointerId);
+            }
+          }}
+          onKeyDown={(e) => {
+            const audio = audioRef.current;
+            if (!audio) return;
+            const dur = readPlaybackDuration(audio) || duration;
+            if (dur <= 0) return;
+            const step = e.shiftKey ? 10 : 5;
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              const next = Math.min(dur, audio.currentTime + step);
+              audio.currentTime = next;
+              setCurrent(next);
+            } else if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              const next = Math.max(0, audio.currentTime - step);
+              audio.currentTime = next;
+              setCurrent(next);
+            }
           }}
         >
           <div className="ps-audio-track-fill" style={{ width: `${progress}%` }} />
@@ -213,7 +359,7 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
         </div>
         <span className="ps-audio-time">
           {formatTime(current)}
-          {duration > 0 ? ` / ${formatTime(duration)}` : ""}
+          {duration > 0 ? ` / ${formatTime(duration)}` : " / …"}
         </span>
       </div>
     </div>

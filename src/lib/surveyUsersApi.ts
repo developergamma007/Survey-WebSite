@@ -35,3 +35,27 @@ export async function fetchSurveyUsersPage(
   if (!res.ok) throw new Error("Failed to load users");
   return res.json() as Promise<PaginatedSurveyUsers>;
 }
+
+export async function patchSurveyUser(
+  token: string,
+  userId: number,
+  body: { disabled: boolean },
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/survey-users/${userId}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error("Failed to update user");
+}
+
+export async function deleteSurveyUser(token: string, userId: number): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/survey-users/${userId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error("Failed to delete user");
+}

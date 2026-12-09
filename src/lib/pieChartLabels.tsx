@@ -7,34 +7,50 @@ type PieCustomLabelLineProps = PieLabelRenderProps & {
 
 const RADIAN = Math.PI / 180;
 
-/** Show % on slice when large enough to label without overlapping the chart title area. */
+/** Default threshold; use stricter min when many slices (see pieLabelMinPercent). */
 const MIN_PIE_LABEL_PERCENT = 0.025;
 
-/** Outside slice % label with room for dotted leader lines (Recharts draws labelLine to this point). */
-export function renderPiePercentLabel(props: PieLabelRenderProps) {
+export function pieLabelMinPercent(sliceCount: number): number {
+  if (sliceCount > 10) return 0.08;
+  if (sliceCount > 6) return 0.05;
+  if (sliceCount > 4) return 0.035;
+  return MIN_PIE_LABEL_PERCENT;
+}
+
+/** % labels on the right of the donut (pie sits left in the card). */
+export function renderPiePercentLabelRight(
+  props: PieLabelRenderProps,
+  minPercent = MIN_PIE_LABEL_PERCENT,
+) {
   const { cx = 0, cy = 0, midAngle = 0, outerRadius = 0, percent = 0 } = props;
-  if (typeof percent !== "number" || percent < MIN_PIE_LABEL_PERCENT) {
+  if (typeof percent !== "number" || percent < minPercent) {
     return null;
   }
-  const radius = Number(outerRadius) + 20;
-  const angle = -midAngle * RADIAN;
-  const x = Number(cx) + radius * Math.cos(angle);
-  const y = Number(cy) + radius * Math.sin(angle);
-  const textAnchor = x > Number(cx) ? "start" : "end";
-  const fontSize = percent < 0.05 ? 10 : 11;
+  const centerX = Number(cx);
+  const centerY = Number(cy);
+  const or = Number(outerRadius);
+  const angle = -Number(midAngle) * RADIAN;
+  const labelX = centerX + or + 34;
+  const labelY = centerY + or * Math.sin(angle);
+  const fontSize = percent < 0.05 ? 11 : 12;
   return (
     <text
-      x={x}
-      y={y}
+      x={labelX}
+      y={labelY}
       fill="#334155"
       fontSize={fontSize}
       fontWeight={600}
-      textAnchor={textAnchor}
+      textAnchor="start"
       dominantBaseline="central"
     >
       {`${Math.round(percent * 100)}%`}
     </text>
   );
+}
+
+/** @deprecated prefer renderPiePercentLabelRight in Insights layout */
+export function renderPiePercentLabel(props: PieLabelRenderProps) {
+  return renderPiePercentLabelRight(props);
 }
 
 export const PIE_LABEL_LINE_PROPS = {
@@ -43,19 +59,26 @@ export const PIE_LABEL_LINE_PROPS = {
   strokeDasharray: "3 3",
 } as const;
 
-/** Only draw leader lines when the matching % label is shown (avoids orphan lines). */
-export function pieLabelLine(props: PieCustomLabelLineProps): ReactElement<SVGElement> {
+/** Leader lines from slice edge toward right-side % labels. */
+export function pieLabelLineRight(
+  props: PieCustomLabelLineProps,
+  minPercent = MIN_PIE_LABEL_PERCENT,
+): ReactElement<SVGElement> {
   const percent = props.percent;
-  if (typeof percent !== "number" || percent < MIN_PIE_LABEL_PERCENT) {
+  if (typeof percent !== "number" || percent < minPercent) {
     return <g />;
   }
-  const [from, to] = props.points ?? [];
-  if (!from || !to) {
-    return <g />;
-  }
+  const centerX = Number(props.cx ?? 0);
+  const centerY = Number(props.cy ?? 0);
+  const or = Number(props.outerRadius ?? 0);
+  const angle = -Number(props.midAngle ?? 0) * RADIAN;
+  const fromX = centerX + or * Math.cos(angle);
+  const fromY = centerY + or * Math.sin(angle);
+  const toX = centerX + or + 34;
+  const toY = centerY + or * Math.sin(angle);
   return (
     <polyline
-      points={`${from.x},${from.y} ${to.x},${to.y}`}
+      points={`${fromX},${fromY} ${toX},${toY}`}
       fill="none"
       stroke={PIE_LABEL_LINE_PROPS.stroke}
       strokeWidth={PIE_LABEL_LINE_PROPS.strokeWidth}
@@ -64,8 +87,22 @@ export function pieLabelLine(props: PieCustomLabelLineProps): ReactElement<SVGEl
   );
 }
 
-export function legendNameWithPercent(name: string, value: number, total: number): string {
+export function pieLabelLine(props: PieCustomLabelLineProps): ReactElement<SVGElement> {
+  return pieLabelLineRight(props);
+}
+
+export function legendNameWithPercent(
+  name: string,
+  value: number,
+  total: number,
+  options?: { truncate?: boolean },
+): string {
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
-  const short = name.length > 28 ? `${name.slice(0, 26).trim()}…` : name;
-  return `${short} (${pct}%)`;
+  const label =
+    options?.truncate === false
+      ? name.trim()
+      : name.length > 28
+        ? `${name.slice(0, 26).trim()}…`
+        : name;
+  return `${label} (${pct}%)`;
 }
