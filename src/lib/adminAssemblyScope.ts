@@ -5,7 +5,9 @@ export type AssemblyPick = { assembly_no: number; assembly_name_en?: string | nu
 export function allowedAssemblyNos(profile: SurveyorProfile | null | undefined): number[] | null {
   if (!profile?.is_admin || profile.is_platform_admin) return null;
   if (profile.assembly_scope_nos?.length) {
-    return [...new Set(profile.assembly_scope_nos.map((n) => Number(n)).filter((n) => Number.isFinite(n)))];
+    return Array.from(
+      new Set(profile.assembly_scope_nos.map((n) => Number(n)).filter((n) => Number.isFinite(n))),
+    );
   }
   if (profile.assembly_scope_no != null) return [profile.assembly_scope_no];
   return [];

@@ -81,6 +81,11 @@ export default function CustomDropdown({
                                 autoFocus
                                 type="text"
                                 placeholder={searchPlaceholder}
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                className="w-full bg-transparent py-1.5 text-sm font-medium outline-none placeholder:text-slate-400"
+                            />
+                        </div>
                         <div className="max-h-60 overflow-y-auto p-1 custom-scrollbar">
                             {filteredOptions.length > 0 ? (
                                 filteredOptions.map((opt) => (

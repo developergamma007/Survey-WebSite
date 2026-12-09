@@ -18,6 +18,7 @@ export type FieldRecordsQuery = {
   reviewFilter: string;
   durMin?: string;
   durMax?: string;
+  columnFilters?: ColumnFiltersState;
   limit?: number;
   offset?: number;
   all?: boolean;
@@ -50,6 +51,8 @@ export function buildResponsesSearchParams(query: FieldRecordsQuery): URLSearchP
   const dMax = parseDurationInput(query.durMax);
   if (dMin != null) params.set("dur_min", String(dMin));
   if (dMax != null) params.set("dur_max", String(dMax));
+  const cf = serializeColumnFilters(query.columnFilters ?? {});
+  if (cf) params.set("column_filters", cf);
   if (query.all) {
     params.set("all", "1");
   }

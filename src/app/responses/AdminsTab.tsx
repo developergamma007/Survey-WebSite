@@ -320,7 +320,7 @@ export default function AdminsTab() {
       <AddAdminModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        onCreated={loadAdmins}
+        onSaved={loadAdmins}
         assemblies={assemblies}
         defaultAssemblyNo={contextAssembly}
         scopeLocked={isAssemblyScopedAdmin(adminProfile)}

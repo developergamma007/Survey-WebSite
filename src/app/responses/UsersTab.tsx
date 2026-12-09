@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import TablePagination from "@/components/TablePagination";
 import {
-  deleteSurveyUser,
   fetchSurveyUsersPage,
   patchSurveyUser,
   type SurveyUserRow,
@@ -83,10 +82,7 @@ export default function UsersTab() {
     if (!window.confirm(`Disable ${user.display_name || user.username}?`)) return;
     setActionId(user.id);
     try {
-      await fetch(`${API_BASE_URL}/api/survey-users/${user.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      await patchSurveyUser(token, user.id, { disabled: true });
       void reload();
     } finally {
       setActionId(null);

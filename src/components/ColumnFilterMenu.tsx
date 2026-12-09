@@ -180,7 +180,7 @@ export default function ColumnFilterMenu({
               </ul>
             )}
             {loadingMore ? (
-              <motionFooter />
+              <MotionFooter />
             ) : items.length < total ? (
               <p className="py-2 text-center text-[10px] text-slate-400">Scroll for more…</p>
             ) : null}
@@ -194,7 +194,7 @@ export default function ColumnFilterMenu({
   );
 }
 
-function motionFooter() {
+function MotionFooter() {
   return (
     <div className="flex justify-center py-2">
       <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
