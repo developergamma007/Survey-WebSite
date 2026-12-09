@@ -18,6 +18,7 @@ type Props = {
   unassignedAssemblyCount?: number;
   unassignedWardCount?: number;
   totalCount?: number;
+  className?: string;
 };
 
 export { singleFieldRecordsRealWardFromValue };
@@ -29,6 +30,7 @@ export default function WardFilterSelect({
   unassignedAssemblyCount = 0,
   unassignedWardCount = 0,
   totalCount,
+  className,
 }: Props) {
   const options = useMemo((): MultiFilterOption[] => {
     const items: MultiFilterOption[] = [];
@@ -59,6 +61,7 @@ export default function WardFilterSelect({
       onChange={onChange}
       allLabel={allLabel}
       searchPlaceholder="Search wards…"
+      className={className}
     />
   );
 }

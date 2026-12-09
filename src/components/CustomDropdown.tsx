@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import { ChevronDown, Search, Check } from "lucide-react";
 import { cn } from "@/lib/utils"; // Assuming a lib/utils.ts exists or I will create it
 import { matchesBoothDropdownSearch } from "@/lib/boothDisplay";
+import { captureScrollPositions, focusWithoutScroll, type ScrollCapture } from "@/lib/scrollPreserve";
 
 interface Option {
     id: number | string;
@@ -35,6 +36,8 @@ export default function CustomDropdown({
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState("");
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+    const openScrollRef = useRef<ScrollCapture | null>(null);
 
     const selectedOption = options.find((opt) => opt.id === value);
 
@@ -57,6 +60,15 @@ export default function CustomDropdown({
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
+    useEffect(() => {
+        if (!isOpen) {
+            openScrollRef.current = null;
+            return;
+        }
+        const snapshot = openScrollRef.current;
+        requestAnimationFrame(() => focusWithoutScroll(searchInputRef.current, snapshot));
+    }, [isOpen]);
+
     return (
         <div className="space-y-1" ref={dropdownRef}>
             {label && <label className="text-[10px] font-black text-slate-500 uppercase ml-1">{label}</label>}
@@ -64,7 +76,14 @@ export default function CustomDropdown({
                 <button
                     type="button"
                     disabled={disabled}
-                    onClick={() => !disabled && setIsOpen(!isOpen)}
+                    onClick={() => {
+                        if (disabled) return;
+                        const next = !isOpen;
+                        if (next) {
+                            openScrollRef.current = captureScrollPositions(dropdownRef.current);
+                        }
+                        setIsOpen(next);
+                    }}
                     className={cn("survey-dd-trigger", disabled && "opacity-50 cursor-not-allowed")}
                 >
                     <span className={cn("truncate", !selectedOption && "text-slate-400")}>
@@ -78,7 +97,7 @@ export default function CustomDropdown({
                         <div className="p-2 border-b border-slate-50 flex items-center gap-2 bg-slate-50/50">
                             <Search className="w-4 h-4 text-slate-400 ml-2" />
                             <input
-                                autoFocus
+                                ref={searchInputRef}
                                 type="text"
                                 placeholder={searchPlaceholder}
                                 value={search}

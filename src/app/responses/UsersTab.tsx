@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import TablePagination from "@/components/TablePagination";
 import {
+  deleteSurveyUser,
   fetchSurveyUsersPage,
   patchSurveyUser,
   type SurveyUserRow,
@@ -76,13 +77,33 @@ export default function UsersTab() {
     void reload();
   }, [reload]);
 
-  const disableUser = async (user: SurveyUserRow) => {
+  const setUserDisabled = async (user: SurveyUserRow, disabled: boolean) => {
     const token = localStorage.getItem("token");
     if (!token) return;
-    if (!window.confirm(`Disable ${user.display_name || user.username}?`)) return;
+    const verb = disabled ? "Disable" : "Enable";
+    if (!window.confirm(`${verb} ${user.display_name || user.username}?`)) return;
     setActionId(user.id);
     try {
-      await patchSurveyUser(token, user.id, { disabled: true });
+      await patchSurveyUser(token, user.id, { disabled });
+      void reload();
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const removeUser = async (user: SurveyUserRow) => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    if (
+      !window.confirm(
+        `Permanently delete ${user.display_name || user.username}? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setActionId(user.id);
+    try {
+      await deleteSurveyUser(token, user.id);
       void reload();
     } finally {
       setActionId(null);
@@ -177,18 +198,37 @@ export default function UsersTab() {
                       </span>
                     </td>
                     <td>
-                      {!user.disabled ? (
-                        <button
-                          type="button"
-                          disabled={actionId === user.id}
-                          onClick={() => void disableUser(user)}
-                          className="text-xs font-semibold text-red-600 hover:text-red-800 disabled:opacity-50"
-                        >
-                          {actionId === user.id ? "…" : "Disable"}
-                        </button>
-                      ) : (
-                        <span className="ps-cell-empty">—</span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!user.disabled ? (
+                          <button
+                            type="button"
+                            disabled={actionId === user.id}
+                            onClick={() => void setUserDisabled(user, true)}
+                            className="text-xs font-semibold text-red-600 hover:text-red-800 disabled:opacity-50"
+                          >
+                            {actionId === user.id ? "…" : "Disable"}
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={actionId === user.id}
+                              onClick={() => void setUserDisabled(user, false)}
+                              className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-50"
+                            >
+                              {actionId === user.id ? "…" : "Enable"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionId === user.id}
+                              onClick={() => void removeUser(user)}
+                              className="text-xs font-semibold text-red-600 hover:text-red-800 disabled:opacity-50"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -13,6 +13,12 @@ import {
   toggleMultiOption,
   type MultiFilterValue,
 } from "@/lib/multiScopeFilter";
+import {
+  captureScrollPositions,
+  focusWithoutScroll,
+  restoreScrollPositions,
+  type ScrollCapture,
+} from "@/lib/scrollPreserve";
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -52,6 +58,8 @@ export default function MultiFilterSelect({
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const openScrollRef = useRef<ScrollCapture | null>(null);
 
   const allValues = useMemo(() => options.map((o) => o.value), [options]);
   const allChecked = value.mode === "all";
@@ -85,8 +93,16 @@ export default function MultiFilterSelect({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      openScrollRef.current = null;
+      return;
+    }
     updateMenuPosition();
+    const snapshot = openScrollRef.current;
+    requestAnimationFrame(() => {
+      focusWithoutScroll(searchInputRef.current, snapshot);
+      restoreScrollPositions(snapshot);
+    });
     const onReflow = () => updateMenuPosition();
     window.addEventListener("resize", onReflow);
     window.addEventListener("scroll", onReflow, true);
@@ -112,7 +128,7 @@ export default function MultiFilterSelect({
         <div className="ps-ward-filter-search">
           <Search size={14} className="shrink-0 text-slate-400" />
           <input
-            autoFocus
+            ref={searchInputRef}
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -173,7 +189,16 @@ export default function MultiFilterSelect({
         className="ps-ward-filter-trigger"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => !disabled && setOpen((v) => !v)}
+        onClick={() => {
+          if (disabled) return;
+          setOpen((v) => {
+            const next = !v;
+            if (next) {
+              openScrollRef.current = captureScrollPositions(triggerRef.current);
+            }
+            return next;
+          });
+        }}
       >
         <span className="truncate">{triggerLabel}</span>
         <ChevronDown size={14} className={cn("shrink-0 transition-transform", open && "rotate-180")} />

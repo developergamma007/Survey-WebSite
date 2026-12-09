@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, RefreshCw, Shield } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
-import AddAdminModal from "./AddAdminModal";
+import AddAdminModal, { type SurveyAdminEditTarget } from "./AddAdminModal";
 import TablePagination from "@/components/TablePagination";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
 import {
@@ -44,6 +44,18 @@ function formatDate(value: string) {
   } catch {
     return value;
   }
+}
+
+function toEditTarget(row: SurveyAdminRow): SurveyAdminEditTarget {
+  return {
+    id: row.id,
+    username: row.username,
+    display_name: row.display_name,
+    mobile: row.mobile,
+    assembly_no: row.assembly_no,
+    assembly_nos: row.assembly_nos,
+    admin_role: row.admin_role,
+  };
 }
 
 function initials(name: string) {
@@ -213,7 +225,14 @@ export default function AdminsTab() {
             </option>
           ))}
         </select>
-        <button type="button" className="ps-manage-admins-add" onClick={() => setModalOpen(true)}>
+        <button
+          type="button"
+          className="ps-manage-admins-add"
+          onClick={() => {
+            setEditingAdmin(null);
+            setModalOpen(true);
+          }}
+        >
           <Plus className="h-3.5 w-3.5" />
           Add admin
         </button>
@@ -290,14 +309,27 @@ export default function AdminsTab() {
                   </div>
                 </div>
                 {!row.is_protected && row.id > 0 ? (
-                  <button
-                    type="button"
-                    className={blocked ? "ps-manage-admins-action is-unblock" : "ps-manage-admins-action is-block"}
-                    disabled={busy}
-                    onClick={() => toggleBlocked(row)}
-                  >
-                    {busy ? "…" : blocked ? "Unblock" : "Block"}
-                  </button>
+                  <div className="ps-manage-admins-card-actions">
+                    <button
+                      type="button"
+                      className="ps-manage-admins-action is-edit"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditingAdmin(row);
+                        setModalOpen(true);
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className={blocked ? "ps-manage-admins-action is-unblock" : "ps-manage-admins-action is-block"}
+                      disabled={busy}
+                      onClick={() => toggleBlocked(row)}
+                    >
+                      {busy ? "…" : blocked ? "Unblock" : "Block"}
+                    </button>
+                  </div>
                 ) : null}
               </li>
             );
@@ -319,8 +351,15 @@ export default function AdminsTab() {
 
       <AddAdminModal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onSaved={loadAdmins}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingAdmin(null);
+        }}
+        onSaved={() => {
+          void loadAdmins();
+          void loadStats();
+        }}
+        editAdmin={editingAdmin ? toEditTarget(editingAdmin) : null}
         assemblies={assemblies}
         defaultAssemblyNo={contextAssembly}
         scopeLocked={isAssemblyScopedAdmin(adminProfile)}

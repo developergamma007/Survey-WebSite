@@ -481,8 +481,8 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
     <div className="ps-field-records">
       <div className="ps-field-records-toolbar flex-wrap gap-2">
         <div className="ps-field-records-toolbar-left flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="ps-field-records-label">Ward/Assembly</span>
+          <div className="ps-field-records-scope-grid">
+            <span className="ps-field-records-label self-center">Ward/Assembly</span>
             <WardFilterSelect
               wards={scopedWards}
               value={wardFilter}
@@ -490,17 +490,20 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
               unassignedAssemblyCount={unassignedAssemblyCount}
               unassignedWardCount={unassignedWardCount}
               totalCount={scopedTotal}
+              className="min-w-[min(100%,280px)] max-w-md w-full"
             />
-            <select
-              className="rounded-md border border-slate-200 px-2 py-1.5 text-xs font-semibold"
-              value={reviewFilter}
-              onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
-            >
-              <option value="all">All reviews</option>
-              <option value="approved">Approved</option>
-              <option value="rejected">Rejected</option>
-              <option value="pending">Pending</option>
-            </select>
+            <div className="ps-field-records-review-center">
+              <select
+                className="ps-field-records-review-select"
+                value={reviewFilter}
+                onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
+              >
+                <option value="all">All reviews</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="pending">Pending</option>
+              </select>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="ps-field-records-label">Duration</span>
