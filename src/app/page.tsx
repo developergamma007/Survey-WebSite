@@ -238,9 +238,15 @@ export function Home() {
   const sf = fieldConfig.surveyorFields;
   const vf = fieldConfig.voterFields;
 
+  const showLockedWardScope =
+    (sf.ward ?? true) ||
+    Boolean(linkedWardName) ||
+    form.gbaWardId > 0 ||
+    Boolean(form.gbaWard.trim());
+
   const wardScopeError = useMemo(
-    () => validateSurveyorWardScope(form, { wardFieldEnabled: sf.ward ?? true }),
-    [form, sf.ward],
+    () => validateSurveyorWardScope(form, { wardFieldEnabled: showLockedWardScope }),
+    [form, showLockedWardScope],
   );
 
   const boothScopeError = useMemo(
@@ -978,6 +984,78 @@ export function Home() {
     return <PulseSyncLoginScreen variant="surveyor" onSurveyorLoggedIn={applySurveyorProfile} />;
   }
 
+  const lockedWardScopeFields = showLockedWardScope ? (
+    <>
+      <div className="space-y-1">
+        <label className="survey-field-readonly-label text-[10px] font-black uppercase ml-1">
+          Assembly
+        </label>
+        <div className="survey-field-readonly-wrap">
+          <input
+            value={form.assembly || (wardsLoading ? "Loading assembly…" : "")}
+            readOnly
+            tabIndex={-1}
+            placeholder={linkedWardName ? "Loading assembly…" : "—"}
+            className="survey-field-readonly w-full px-4 py-3 rounded-xl border text-sm font-bold"
+          />
+          <Lock className="survey-field-readonly-icon" size={16} aria-hidden />
+        </div>
+      </div>
+      <div className="space-y-1">
+        <label className="survey-field-readonly-label text-[10px] font-black uppercase ml-1">Ward</label>
+        <div className="survey-field-readonly-wrap">
+          <input
+            value={form.gbaWard || linkedWardName}
+            readOnly
+            tabIndex={-1}
+            placeholder={
+              wardsLoading && !linkedWardName ? "Loading ward…" : "Open your ward survey link"
+            }
+            className="survey-field-readonly w-full px-4 py-3 rounded-xl border text-sm font-bold"
+          />
+          <Lock className="survey-field-readonly-icon" size={16} aria-hidden />
+        </div>
+        {wardResolveError ? (
+          <p className="text-xs font-semibold text-amber-700 ml-1">{wardResolveError}</p>
+        ) : null}
+      </div>
+    </>
+  ) : null;
+
+  const pollingStationPreStart =
+    (sf.pollingStation ?? true) && !useManualBooth ? (
+      <CustomDropdown
+        label="Polling Station"
+        placeholder={
+          boothsLoading
+            ? "Loading booths…"
+            : form.gbaWardId
+              ? "Search booth number or name…"
+              : wardsLoading
+                ? "Loading ward…"
+                : "Select ward first"
+        }
+        options={booths.map((booth) => boothToDropdownOption(booth))}
+        value={form.pollingStationId}
+        disabled={!form.gbaWardId || boothsLoading || !!wardResolveError}
+        onChange={selectPollingBooth}
+        searchPlaceholder="Booth number or name…"
+      />
+    ) : (sf.pollingStation ?? true) && useManualBooth ? (
+      <div className="space-y-1">
+        <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Polling Station</label>
+        <input
+          value={form.pollingStationName}
+          onChange={(e) => {
+            updateField("pollingStationName", e.target.value);
+            updateField("pollingStationNumber", "");
+          }}
+          placeholder="Enter polling station (no booths imported yet)"
+          className="w-full bg-white px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900"
+        />
+      </div>
+    ) : null;
+
   return (
     <div className="survey-page px-2 sm:px-6 lg:px-8">
       <div className="survey-card">
@@ -1023,41 +1101,8 @@ export function Home() {
           ) : !isSurveyStarted ? (
             <div className="survey-hero">
               <div className="w-full max-w-md mx-auto mb-6 space-y-3 text-left">
-                {(sf.pollingStation ?? true) && !useManualBooth ? (
-                  <CustomDropdown
-                    label="Polling Station"
-                    placeholder={
-                      boothsLoading
-                        ? "Loading booths…"
-                        : form.gbaWardId
-                          ? "Search booth number or name…"
-                          : wardsLoading
-                            ? "Loading ward…"
-                            : "Waiting for ward…"
-                    }
-                    options={booths.map((booth) => boothToDropdownOption(booth))}
-                    value={form.pollingStationId}
-                    disabled={!form.gbaWardId || boothsLoading || !!wardResolveError}
-                    onChange={selectPollingBooth}
-                    searchPlaceholder="Booth number or name…"
-                  />
-                ) : null}
-                {(sf.pollingStation ?? true) && useManualBooth ? (
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-slate-500 uppercase ml-1">
-                      Polling Station
-                    </label>
-                    <input
-                      value={form.pollingStationName}
-                      onChange={(e) => {
-                        updateField("pollingStationName", e.target.value);
-                        updateField("pollingStationNumber", "");
-                      }}
-                      placeholder="Enter polling station (no booths imported yet)"
-                      className="w-full bg-white px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900"
-                    />
-                  </div>
-                ) : null}
+                {lockedWardScopeFields}
+                {pollingStationPreStart}
                 {preStartBlockError ? (
                   <p className="text-xs font-semibold text-red-600 ml-1">{preStartBlockError}</p>
                 ) : null}
@@ -1101,48 +1146,7 @@ export function Home() {
                       Surveyor Information
                     </h2>
                     <div className="space-y-4">
-                      {(sf.ward ?? true) && (
-                        <>
-                          <div className="space-y-1">
-                            <label className="survey-field-readonly-label text-[10px] font-black uppercase ml-1">
-                              Assembly Name
-                            </label>
-                            <div className="survey-field-readonly-wrap">
-                              <input
-                                value={
-                                  form.assembly ||
-                                  (wardsLoading ? "Loading assembly…" : "")
-                                }
-                                readOnly
-                                tabIndex={-1}
-                                placeholder={linkedWardName ? "Loading assembly…" : "—"}
-                                className="survey-field-readonly w-full px-4 py-3 rounded-xl border text-sm font-bold"
-                              />
-                              <Lock className="survey-field-readonly-icon" size={16} aria-hidden />
-                            </div>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="survey-field-readonly-label text-[10px] font-black uppercase ml-1">Ward Name</label>
-                            <div className="survey-field-readonly-wrap">
-                              <input
-                                value={form.gbaWard || linkedWardName}
-                                readOnly
-                                tabIndex={-1}
-                                placeholder={
-                                  wardsLoading && !linkedWardName
-                                    ? "Loading ward…"
-                                    : "Open your ward survey link"
-                                }
-                                className="survey-field-readonly w-full px-4 py-3 rounded-xl border text-sm font-bold"
-                              />
-                              <Lock className="survey-field-readonly-icon" size={16} aria-hidden />
-                            </div>
-                            {wardResolveError ? (
-                              <p className="text-xs font-semibold text-amber-700 ml-1">{wardResolveError}</p>
-                            ) : null}
-                          </div>
-                        </>
-                      )}
+                      {lockedWardScopeFields}
                       {(sf.pollingStation ?? true) && (
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                           {useManualBooth ? (

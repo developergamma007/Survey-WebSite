@@ -644,7 +644,7 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
         </div>
 
         {mode === "table" ? (
-          <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+          <div className="ps-volunteer-analysis-table-scroll mt-3 overflow-x-auto rounded-lg border border-slate-200">
             <table className="min-w-full text-left text-xs">
               <thead className="bg-gradient-to-r from-indigo-700 to-blue-600 text-white">
                 <tr>

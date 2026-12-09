@@ -111,8 +111,13 @@ export default function FormFieldsConfigTab() {
   const save = async () => {
     setSaving(true);
     setMessage(null);
+    const token = localStorage.getItem("token");
+    if (!token) {
+      setMessage("Sign in again to save settings.");
+      setSaving(false);
+      return;
+    }
     try {
-      const token = localStorage.getItem("token");
       const res = await axios.put(
         `${API_BASE_URL}/api/survey-form-config`,
         buildFormConfigPutBody(config, { assemblyNo, wardId }),
@@ -121,14 +126,35 @@ export default function FormFieldsConfigTab() {
             ...(assemblyNo ? { assembly_no: Number(assemblyNo) } : {}),
             ...(wardId ? { ward_id: Number(wardId) } : {}),
           },
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          headers: { Authorization: `Bearer ${token}` },
         },
       );
       setConfig(mergeFieldConfig(res.data));
       setResolvedFrom(wardId ? "ward" : assemblyNo ? "assembly" : "global");
-      setMessage(wardId ? "Saved ward form field settings." : assemblyNo ? "Saved assembly form field settings." : "Saved global form field settings.");
-    } catch {
-      setMessage("Failed to save settings.");
+      setMessage(
+        wardId
+          ? "Saved ward form field settings."
+          : assemblyNo
+            ? "Saved assembly form field settings."
+            : "Saved global form field settings.",
+      );
+    } catch (err) {
+      let detail = "Failed to save settings.";
+      if (axios.isAxiosError(err)) {
+        const status = err.response?.status;
+        const body = err.response?.data as { detail?: string | Array<{ msg?: string }> } | undefined;
+        const apiDetail = body?.detail;
+        if (typeof apiDetail === "string" && apiDetail.trim()) {
+          detail = apiDetail;
+        } else if (Array.isArray(apiDetail) && apiDetail[0]?.msg) {
+          detail = apiDetail[0].msg;
+        } else if (status === 401) {
+          detail = "Session expired. Sign in again and retry.";
+        } else if (status === 403) {
+          detail = "You do not have permission to save these settings.";
+        }
+      }
+      setMessage(detail);
     } finally {
       setSaving(false);
     }
@@ -262,7 +288,15 @@ export default function FormFieldsConfigTab() {
         >
           {saving ? "Saving..." : loadingScope ? "Loading settings..." : "Save Settings"}
         </button>
-        {message && <span className="text-sm font-semibold text-slate-600">{message}</span>}
+        {message && (
+          <span
+            className={`text-sm font-semibold ${
+              message.startsWith("Saved") ? "text-emerald-700" : "text-red-600"
+            }`}
+          >
+            {message}
+          </span>
+        )}
       </div>
     </div>
   );

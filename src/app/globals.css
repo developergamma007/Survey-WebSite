@@ -296,19 +296,69 @@
   gap: 10px;
 }
 
-.ps-field-records-scope-grid {
-  display: grid;
-  grid-template-columns: auto minmax(200px, 28rem);
+.ps-field-records-scope-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  column-gap: 10px;
-  row-gap: 8px;
+  gap: 10px;
+  width: 100%;
 }
 
-.ps-field-records-review-center {
-  grid-column: 2;
+.ps-field-records-secondary-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: 14px 20px;
   width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(99, 102, 241, 0.14);
+  background: linear-gradient(180deg, rgba(238, 242, 255, 0.55) 0%, rgba(248, 250, 252, 0.9) 100%);
+}
+
+.ps-field-records-secondary-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.ps-field-records-secondary-divider {
+  width: 1px;
+  height: 2rem;
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.ps-field-records-duration-input {
+  width: 4.5rem;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: #fff;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.ps-field-records-duration-input:focus {
+  outline: 2px solid rgba(99, 102, 241, 0.35);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .ps-field-records-secondary-divider {
+    display: none;
+  }
+
+  .ps-field-records-secondary-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ps-field-records-secondary-group {
+    justify-content: center;
+  }
 }
 
 .ps-field-records-review-select {
@@ -328,18 +378,13 @@
   outline-offset: 1px;
 }
 
-@media (max-width: 640px) {
-  .ps-field-records-scope-grid {
-    grid-template-columns: 1fr;
-  }
+.ps-column-filter-menu {
+  box-sizing: border-box;
+}
 
-  .ps-field-records-scope-grid > .ps-field-records-label {
-    justify-self: start;
-  }
-
-  .ps-field-records-review-center {
-    grid-column: 1;
-  }
+.ps-volunteer-analysis-table-scroll thead th {
+  overflow: visible;
+  vertical-align: top;
 }
 
 .ps-field-records-label {
@@ -983,7 +1028,7 @@
   background: linear-gradient(180deg, #f1f5f9 0%, #e8edf3 100%);
   white-space: nowrap;
   line-height: 1.35;
-  overflow: hidden;
+  overflow: visible;
   vertical-align: bottom;
 }
 

@@ -481,8 +481,8 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
     <div className="ps-field-records">
       <div className="ps-field-records-toolbar flex-wrap gap-2">
         <div className="ps-field-records-toolbar-left flex min-w-0 flex-1 flex-col gap-2">
-          <div className="ps-field-records-scope-grid">
-            <span className="ps-field-records-label self-center">Ward/Assembly</span>
+          <div className="ps-field-records-scope-row">
+            <span className="ps-field-records-label shrink-0">Ward/Assembly</span>
             <WardFilterSelect
               wards={scopedWards}
               value={wardFilter}
@@ -490,9 +490,12 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
               unassignedAssemblyCount={unassignedAssemblyCount}
               unassignedWardCount={unassignedWardCount}
               totalCount={scopedTotal}
-              className="min-w-[min(100%,280px)] max-w-md w-full"
+              className="min-w-[min(100%,280px)] max-w-md flex-1"
             />
-            <div className="ps-field-records-review-center">
+          </div>
+          <div className="ps-field-records-secondary-row">
+            <div className="ps-field-records-secondary-group">
+              <span className="ps-field-records-label">Review</span>
               <select
                 className="ps-field-records-review-select"
                 value={reviewFilter}
@@ -504,25 +507,32 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
                 <option value="pending">Pending</option>
               </select>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="ps-field-records-label">Duration</span>
-            <label className="flex items-center gap-1 text-xs font-semibold text-slate-600">
-              min (sec)
-              <input
-                className="w-20 rounded-md border border-slate-200 px-1.5 py-1 text-xs font-semibold"
-                value={durMin}
-                onChange={(e) => setDurMin(e.target.value)}
-              />
-            </label>
-            <label className="flex items-center gap-1 text-xs font-semibold text-slate-600">
-              max (sec)
-              <input
-                className="w-20 rounded-md border border-slate-200 px-1.5 py-1 text-xs font-semibold"
-                value={durMax}
-                onChange={(e) => setDurMax(e.target.value)}
-              />
-            </label>
+            <div className="ps-field-records-secondary-divider" aria-hidden />
+            <div className="ps-field-records-secondary-group ps-field-records-duration-group">
+              <span className="ps-field-records-label">Duration (sec)</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Min</span>
+                  <input
+                    className="ps-field-records-duration-input"
+                    value={durMin}
+                    onChange={(e) => setDurMin(e.target.value)}
+                    placeholder="0"
+                    inputMode="decimal"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Max</span>
+                  <input
+                    className="ps-field-records-duration-input"
+                    value={durMax}
+                    onChange={(e) => setDurMax(e.target.value)}
+                    placeholder="Any"
+                    inputMode="decimal"
+                  />
+                </label>
+              </div>
+            </div>
           </div>
           {activeColumnFilterCount > 0 ? (
             <button
