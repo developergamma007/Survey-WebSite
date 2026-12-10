@@ -22,15 +22,12 @@ import SurveyCoverageMap, { type SurveyMapPoint } from "./SurveyCoverageMap";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
 import {
   allowedAssemblyNos,
-  assemblyNameMatchesAllowedScope,
   filterAssembliesForAdmin,
   filterWardsForAdmin,
-  isAssemblyScopedAdmin,
   type AssemblyPick,
 } from "@/lib/adminAssemblyScope";
 import MultiFilterSelect from "./MultiFilterSelect";
 import {
-  UNASSIGNED_ASSEMBLY_SCOPE,
   UNASSIGNED_WARD_SCOPE,
   filterRowsByAssemblySelection,
   filterRowsByWardSelection,
@@ -383,20 +380,6 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
     [wardToAssembly]
   );
 
-  const assemblies = useMemo(() => {
-    // Start from the permitted assembly catalog, not just response rows. A
-    // field supervisor can be assigned to an assembly with no entries yet.
-    const catalogValues = assemblyCatalog
-      .map((item) => (item.assembly_name_en || `Assembly ${item.assembly_no}`).trim())
-      .filter(Boolean);
-    const responseValues = responses.map((row) => assemblyForRow(row)).filter(Boolean);
-    const values = Array.from(new Set([...catalogValues, ...responseValues])).sort();
-    if (isAssemblyScopedAdmin(adminProfile)) {
-      return values.filter((name) => assemblyNameMatchesAllowedScope(name, adminProfile, assemblyCatalog));
-    }
-    return values;
-  }, [responses, assemblyForRow, adminProfile, assemblyCatalog]);
-
   useEffect(() => {
     const allowed = allowedAssemblyNos(adminProfile);
     if (allowed === null || allowed.length === 0) return;
@@ -409,10 +392,6 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
     setSelectedAssemblies({ mode: "partial", selected: assignedLabels });
     setSelectedWards(MULTI_FILTER_ALL);
   }, [adminProfile, assemblyCatalog]);
-  const unassignedAssemblyCount = useMemo(
-    () => responses.filter((row) => !assemblyForRow(row)).length,
-    [responses, assemblyForRow]
-  );
   const scopedByAssembly = useMemo(
     () =>
       filterRowsByAssemblySelection(responses, selectedAssemblies, (row) => assemblyForRow(row) || ""),
@@ -430,14 +409,6 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   const filteredResponses = useMemo(
   () => filterRowsByWardSelection(scopedByAssembly, selectedWards, (row) => row.gba_ward ?? ""),
   [scopedByAssembly, selectedWards],
-  );
-  const assemblyOptions = useMemo(
-    () =>
-      assemblies.map((item) => ({
-        value: item,
-        label: `${item} (${responses.filter((row) => assemblyForRow(row) === item).length})`,
-      })),
-    [assemblies, responses, assemblyForRow],
   );
   const wardOptions = useMemo(() => {
     const options = wards.map((item) => ({
@@ -585,27 +556,7 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
           ) : null}
         </div>
 
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold text-slate-500">Ward/Assembly</span>
-            <MultiFilterSelect
-              options={[
-                ...assemblyOptions,
-                ...(unassignedAssemblyCount > 0
-                  ? [{ value: UNASSIGNED_ASSEMBLY_SCOPE, label: `Unassigned Assembly (${unassignedAssemblyCount})` }]
-                  : []),
-              ]}
-              value={selectedAssemblies}
-              onChange={(next) => {
-                setSelectedAssemblies(next);
-                setSelectedWards(MULTI_FILTER_ALL);
-              }}
-              allLabel={`All Assemblies (${responses.length})`}
-              disabled={isAssemblyScopedAdmin(adminProfile)}
-              className="w-full"
-              searchPlaceholder="Search assemblies…"
-            />
-          </label>
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold text-slate-500">Ward/Assembly</span>
             <MultiFilterSelect
