@@ -141,6 +141,13 @@
   line-height: 1.5;
 }
 
+.survey-hero-sub-compact {
+  max-width: 20rem;
+  font-size: 0.4rem;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
 /* Keep the personal progress count visually paired with Start Survey, not the helper copy below it. */
 .survey-entry-count {
   margin: 0.25rem 0 0;

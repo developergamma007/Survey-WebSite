@@ -36,9 +36,9 @@ import {
   pickVoterValue,
   type VoterSuggestion,
 } from "@/lib/voterSearch";
+import { fetchSurveyBootstrap } from "@/lib/surveyBootstrapApi";
 import {
   assemblyLabelForWard,
-  findWardByLinkedName,
   normalizeWardQueryParam,
   validateSurveyorWardScope,
   validateSurveyorBoothScope,
@@ -217,7 +217,9 @@ export function Home() {
     Array<{ assembly_no: number; assembly_name_en: string | null }>
   >([]);
   const [wardsLoading, setWardsLoading] = useState(true);
+  const [assembliesLoading, setAssembliesLoading] = useState(false);
   const [wardResolveError, setWardResolveError] = useState<string | null>(null);
+  const [scopeLoading, setScopeLoading] = useState(true);
   const [booths, setBooths] = useState<Booth[]>([]);
   const [boothsLoading, setBoothsLoading] = useState(false);
   const [dynamicQuestions, setDynamicQuestions] = useState<DynamicQuestion[]>([]);
@@ -244,10 +246,15 @@ export function Home() {
     form.gbaWardId > 0 ||
     Boolean(form.gbaWard.trim());
 
-  const wardScopeError = useMemo(
-    () => validateSurveyorWardScope(form, { wardFieldEnabled: showLockedWardScope }),
-    [form, showLockedWardScope],
+  const linkedScopeBooting = useMemo(
+    () => Boolean(linkedWardName) && scopeLoading,
+    [linkedWardName, scopeLoading],
   );
+
+  const wardScopeError = useMemo(() => {
+    if (linkedScopeBooting) return null;
+    return validateSurveyorWardScope(form, { wardFieldEnabled: showLockedWardScope });
+  }, [form, showLockedWardScope, linkedScopeBooting]);
 
   const boothScopeError = useMemo(
     () =>
@@ -277,17 +284,100 @@ export function Home() {
   }, [linkedWardName, router]);
 
   useEffect(() => {
-    const boot = async () => {
-      // If a ward is pre-selected via ?ward=, don't fetch global config here —
-      // the linkedWardName effect will load the scoped config once wards arrive.
-      if (linkedWardName) {
-        await Promise.all([fetchAllWards(), fetchAssemblies()]);
-      } else {
-        await Promise.all([fetchAllWards(), fetchAssemblies(), fetchFieldConfig()]);
+    if (!linkedWardName) return;
+
+    let cancelled = false;
+    const loadScope = async () => {
+      setScopeLoading(true);
+      setWardResolveError(null);
+      setWardsLoading(true);
+      setAssembliesLoading(true);
+      setBoothsLoading(true);
+      try {
+        const data = await fetchSurveyBootstrap(linkedWardName);
+        if (cancelled) return;
+
+        if (!data.ward?.ward_name_en) {
+          setWardResolveError(
+            `Could not match ward "${linkedWardName}". Open the survey from Survey Flow → Copy Link.`,
+          );
+          setForm((prev) => ({
+            ...prev,
+            gbaWard: linkedWardName,
+            gbaWardId: 0,
+            assembly: "",
+            assemblyNo: 0,
+          }));
+          setWards([]);
+          setAssemblies([]);
+          setBooths([]);
+          void fetchFieldConfig();
+          return;
+        }
+
+        const ward = data.ward;
+        const assemblyName =
+          data.assembly?.assembly_name_en?.trim() ||
+          (ward.assembly_no ? `Assembly ${ward.assembly_no}` : "");
+        const assemblyNo = data.assembly?.assembly_no ?? ward.assembly_no ?? 0;
+
+        setWards([
+          {
+            id: ward.id,
+            ward_name_en: ward.ward_name_en ?? linkedWardName,
+            ward_name_local: "",
+            assembly_no: ward.assembly_no,
+          },
+        ]);
+        setAssemblies(
+          data.assembly
+            ? [
+                {
+                  assembly_no: data.assembly.assembly_no,
+                  assembly_name_en: data.assembly.assembly_name_en,
+                },
+              ]
+            : [],
+        );
+        setBooths(
+          data.booths.map((b) => ({
+            id: b.id,
+            ward_id: b.ward_id,
+            booth_no: b.booth_no,
+            booth_add_en: b.booth_add_en,
+            booth_add_local: "",
+          })),
+        );
+        setDynamicQuestions(Array.isArray(data.questions) ? data.questions : []);
+        setFieldConfig(mergeFieldConfig(data.form_config));
+        setForm((prev) => ({
+          ...prev,
+          gbaWard: ward.ward_name_en ?? linkedWardName,
+          gbaWardId: ward.id,
+          assembly: assemblyName,
+          assemblyNo: assemblyNo ?? 0,
+        }));
+      } catch {
+        if (!cancelled) {
+          setWardResolveError("Could not load ward and assembly. Check your connection and refresh.");
+          setSubmitMessage("Failed to load survey scope. Please refresh.");
+        }
+      } finally {
+        if (!cancelled) {
+          setScopeLoading(false);
+          setWardsLoading(false);
+          setAssembliesLoading(false);
+          setBoothsLoading(false);
+          setLoading(false);
+        }
       }
     };
-    boot();
-  }, []);
+
+    void loadScope();
+    return () => {
+      cancelled = true;
+    };
+  }, [linkedWardName]);
 
   const fetchFieldConfig = async (assemblyNo?: number | null, wardId?: number | null) => {
     try {
@@ -303,39 +393,6 @@ export function Home() {
     }
   };
 
-  useEffect(() => {
-    if (!linkedWardName || wards.length === 0) return;
-
-    const ward = findWardByLinkedName(wards, linkedWardName);
-    if (!ward?.ward_name_en) {
-      setWardResolveError(
-        `Could not match ward "${linkedWardName}". Open the survey from Survey Flow → Copy Link.`
-      );
-      setForm((prev) => ({
-        ...prev,
-        gbaWard: linkedWardName,
-        gbaWardId: 0,
-        assembly: "",
-        assemblyNo: 0,
-      }));
-      return;
-    }
-
-    setWardResolveError(null);
-    const { assemblyNo, assemblyName } = assemblyLabelForWard(ward, assemblies);
-
-    setForm((prev) => ({
-      ...prev,
-      gbaWard: ward.ward_name_en ?? linkedWardName,
-      gbaWardId: ward.id,
-      assembly: assemblyName,
-      assemblyNo,
-    }));
-
-    void fetchFieldConfig(ward.assembly_no, ward.id);
-    fetchDynamicQuestions(ward.ward_name_en);
-    fetchBooths(ward.id);
-  }, [linkedWardName, wards, assemblies]);
   // Restore surveyor session and auto-fill surveyor fields
   useEffect(() => {
     const initSession = async () => {
@@ -397,10 +454,11 @@ export function Home() {
   };
 
   useEffect(() => {
+    if (linkedWardName) return;
     if (form.gbaWardId > 0) {
       fetchBooths(form.gbaWardId);
     }
-  }, [form.gbaWardId]);
+  }, [form.gbaWardId, linkedWardName]);
 
   useEffect(() => {
     if (form.gbaWardId > 0 && wards.length > 0) {
@@ -447,6 +505,7 @@ export function Home() {
   };
 
   const fetchAssemblies = async () => {
+    setAssembliesLoading(true);
     try {
       const response = await axiosInstance.get<
         Array<{ assembly_no: number; assembly_name_en: string | null }>
@@ -455,6 +514,8 @@ export function Home() {
     } catch (error) {
       console.error("Error fetching assemblies:", error);
       setAssemblies([]);
+    } finally {
+      setAssembliesLoading(false);
     }
   };
 
@@ -993,7 +1054,7 @@ export function Home() {
         </label>
         <div className="survey-field-readonly-wrap">
           <input
-            value={form.assembly || (wardsLoading ? "Loading assembly…" : "")}
+            value={form.assembly || (linkedScopeBooting ? "Loading assembly…" : "")}
             readOnly
             tabIndex={-1}
             placeholder={linkedWardName ? "Loading assembly…" : "—"}
@@ -1071,6 +1132,8 @@ export function Home() {
                 {lockedWardScopeFields}
                 {preStartBlockError ? (
                   <p className="text-xs font-semibold text-red-600 ml-1">{preStartBlockError}</p>
+                ) : linkedScopeBooting ? (
+                  <p className="text-xs font-medium text-slate-500 ml-1">Loading ward and assembly from your survey link…</p>
                 ) : null}
               </div>
               <div className="survey-start-wrap">
@@ -1098,7 +1161,7 @@ export function Home() {
                 Your completed survey entries: <span className="text-base font-black">{mySurveyEntryCount ?? "..."}</span>
               </p>
               <p className="survey-hero-title survey-entry-count-followup">Ready to collect data?</p>
-              <p className="survey-hero-sub">
+              <p className="survey-hero-sub survey-hero-sub-compact">
                 Confirm assembly and ward, then start. Choose your polling station in the form below. GPS and audio begin when you tap Start.
               </p>
             </div>
