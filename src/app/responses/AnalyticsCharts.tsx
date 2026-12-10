@@ -8,7 +8,7 @@ import {
     ResponsiveContainer,
 } from "recharts";
 import { Users, Vote, MapPin, Activity, ArrowUpRight, SlidersHorizontal, HelpCircle, Download } from "lucide-react";
-import { downloadChartCardAsPng, safeExportFileName, sleep } from "@/lib/pieChartExport";
+import { downloadChartCardsAsPdf, safeExportFileName } from "@/lib/pieChartExport";
 import {
     buildPieRightLabelLayout,
     pieLabelLineRight,
@@ -260,33 +260,22 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
         setDownloadBusy(true);
         setDownloadNotice(null);
         const scopePrefix = safeExportFileName(selectedScopeLabel);
-        let saved = 0;
-        let failed = 0;
-        for (let index = 0; index < nodes.length; index += 1) {
-            const el = nodes[index]!;
-            const title = el.getAttribute("data-pie-export") || `insight-chart-${index + 1}`;
-            const safe = safeExportFileName(title);
-            try {
-                await downloadChartCardAsPng(el, `insights_${scopePrefix}_${safe}.png`);
-                saved += 1;
-                if (index < nodes.length - 1) {
-                    await sleep(450);
-                }
-            } catch {
-                failed += 1;
-            }
-        }
-        setDownloadBusy(false);
-        if (saved === 0) {
-            setDownloadNotice("Could not export charts. Try again or use Chrome/Safari desktop.");
-        } else if (failed > 0) {
-            setDownloadNotice(`Downloaded ${saved} chart(s); ${failed} failed.`);
-        } else {
+        const pdfName = `insights_${scopePrefix}_pie-charts.pdf`;
+        try {
+            const items = nodes.map((el, index) => ({
+                element: el,
+                title: el.getAttribute("data-pie-export-title") || el.getAttribute("data-pie-export") || `Chart ${index + 1}`,
+            }));
+            await downloadChartCardsAsPdf(items, pdfName);
             setDownloadNotice(
-                saved === 1
-                    ? "Downloaded 1 chart PNG (includes % labels and legend)."
-                    : `Downloaded ${saved} chart PNGs (includes % labels and legend).`,
+                items.length === 1
+                    ? "Downloaded 1 chart as a PDF (includes % labels and legend)."
+                    : `Downloaded ${items.length} charts in one PDF (includes % labels and legend).`,
             );
+        } catch {
+            setDownloadNotice("Could not export charts. Try again or use Chrome/Safari desktop.");
+        } finally {
+            setDownloadBusy(false);
         }
     };
 
@@ -349,7 +338,7 @@ export default function AnalyticsCharts({ data }: { data: SurveyResponseRow[] })
                         className="ps-insights-download col-span-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold disabled:opacity-60 sm:col-span-2"
                     >
                         <Download className="h-3.5 w-3.5" />
-                        {downloadBusy ? "Preparing PNGs…" : "Download pie charts (PNG)"}
+                        {downloadBusy ? "Preparing PDF…" : "Download pie charts (PDF)"}
                     </button>
                     {downloadNotice ? (
                         <p className="col-span-full text-[11px] font-medium text-slate-600 sm:col-span-2">{downloadNotice}</p>
@@ -505,6 +494,7 @@ function PieChartCard({
         <motion.div
             variants={itemVariants}
             data-pie-export={exportSlug || title}
+            data-pie-export-title={title}
             data-pie-has-data={total > 0 ? "true" : "false"}
             className={`ps-premium-card ps-insights-chart-card ${compact ? "min-h-[380px] p-5" : "min-h-[400px] p-5"}`}
         >

@@ -12,6 +12,8 @@ import { claimFieldAudioPlayback, releaseFieldAudioPlayback } from "@/lib/fieldA
 type Props = {
   surveyId: number;
   hasAudio: boolean;
+  /** Session length from survey start/end (seconds) — shown until audio metadata is loaded. */
+  fallbackDurationSec?: number | null;
 };
 
 function formatTime(seconds: number) {
@@ -38,7 +40,7 @@ function syncDuration(audio: HTMLAudioElement, setDuration: (n: number) => void)
   if (next > 0) setDuration(next);
 }
 
-export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
+export function FieldRecordAudio({ surveyId, hasAudio, fallbackDurationSec = null }: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -52,25 +54,21 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
 
-  useEffect(() => {
-    if (!hasAudio) return;
-    let cancelled = false;
+  const loadStreamSrc = useCallback(async (): Promise<boolean> => {
+    if (src) return true;
     setLoading(true);
     setError(false);
-    fetchSurveyAudioUrl(surveyId)
-      .then((url) => {
-        if (!cancelled) setSrc(url);
-      })
-      .catch(() => {
-        if (!cancelled) setError(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [surveyId, hasAudio]);
+    try {
+      const url = await fetchSurveyAudioUrl(surveyId);
+      setSrc(url);
+      return true;
+    } catch {
+      setError(true);
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [surveyId, src]);
 
   useEffect(() => {
     return () => {
@@ -160,7 +158,7 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
         }
       }
     }
-    return readPlaybackDuration(audioRef.current!) > 0;
+    return true;
   }, [surveyId]);
 
   useEffect(() => {
@@ -256,25 +254,37 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
   }, [seekFromClientX]);
 
   const togglePlay = async () => {
-    const audio = audioRef.current;
+    let audio = audioRef.current;
     if (!audio) return;
     try {
       if (playing) {
         audio.pause();
         releaseFieldAudioPlayback(surveyId);
       } else {
+        if (!src) {
+          const okStream = await loadStreamSrc();
+          if (!okStream) return;
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => resolve());
+          });
+          audio = audioRef.current;
+          if (!audio) return;
+        }
         if (readPlaybackDuration(audio) <= 0) {
           const ok = await ensureBlobSrc();
           if (!ok) {
             setError(true);
             return;
           }
+          audio = audioRef.current;
+          if (!audio) return;
         }
+        const activeAudio = audio;
         claimFieldAudioPlayback(surveyId, () => {
-          audio.pause();
+          activeAudio.pause();
           setPlaying(false);
         });
-        await audio.play();
+        await activeAudio.play();
       }
     } catch {
       setError(true);
@@ -283,33 +293,73 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
   };
 
   if (!hasAudio) {
-    return <span className="ps-field-records-badge is-muted">Silent</span>;
-  }
-
-  if (loading) {
-    return <span className="ps-audio-loading">Loading…</span>;
-  }
-
-  if (error || !src) {
     return (
-      <span className="ps-field-records-badge is-muted" title="Could not load audio">
+      <span className="ps-field-records-badge is-muted" title="No audio file stored for this submission">
         Silent
       </span>
     );
   }
 
-  const progress = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
+  if (error) {
+    return (
+      <div className="ps-audio-cell">
+        <button
+          type="button"
+          className="ps-audio-play-btn is-error"
+          onClick={() => {
+            setError(false);
+            setSrc(null);
+            blobUrlRef.current = null;
+            void togglePlay();
+          }}
+          title="Could not play audio — tap to try again"
+        >
+          <Play size={10} fill="currentColor" />
+        </button>
+        <span className="ps-audio-time text-red-600">Playback failed — retry</span>
+      </div>
+    );
+  }
+
+  const measuredDuration = duration > 0 ? duration : 0;
+  const hintDuration =
+    fallbackDurationSec != null && Number.isFinite(fallbackDurationSec) && fallbackDurationSec > 0
+      ? fallbackDurationSec
+      : 0;
+  const timelineDuration = measuredDuration > 0 ? measuredDuration : hintDuration;
+  const progress =
+    timelineDuration > 0 ? Math.min(100, (current / timelineDuration) * 100) : 0;
+  const totalLabel =
+    measuredDuration > 0
+      ? formatTime(measuredDuration)
+      : hintDuration > 0
+        ? formatTime(hintDuration)
+        : "—";
+  const durationTitle =
+    measuredDuration > 0
+      ? "Audio length"
+      : hintDuration > 0
+        ? "Survey session length (exact audio length loads when you press play)"
+        : "Press play to load audio";
 
   return (
     <div className="ps-audio-cell">
-      <audio ref={audioRef} preload="auto" src={src} className="ps-audio-hidden" />
+      <audio ref={audioRef} preload={src ? "metadata" : "none"} src={src ?? undefined} className="ps-audio-hidden" />
       <button
         type="button"
         className={`ps-audio-play-btn${playing ? " is-playing" : ""}`}
-        onClick={togglePlay}
+        onClick={() => void togglePlay()}
+        disabled={loading}
         aria-label={playing ? "Pause audio" : "Play audio"}
+        aria-busy={loading}
       >
-        {playing ? <Pause size={10} fill="currentColor" /> : <Play size={10} fill="currentColor" />}
+        {loading ? (
+          <span className="ps-audio-play-spinner" aria-hidden />
+        ) : playing ? (
+          <Pause size={10} fill="currentColor" />
+        ) : (
+          <Play size={10} fill="currentColor" />
+        )}
       </button>
       <div className="ps-audio-track-wrap">
         <div
@@ -317,7 +367,7 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
           className="ps-audio-track"
           role="slider"
           aria-valuemin={0}
-          aria-valuemax={duration}
+          aria-valuemax={timelineDuration || duration}
           aria-valuenow={current}
           aria-label="Audio position"
           tabIndex={0}
@@ -357,9 +407,8 @@ export function FieldRecordAudio({ surveyId, hasAudio }: Props) {
           <div className="ps-audio-track-fill" style={{ width: `${progress}%` }} />
           <div className="ps-audio-track-thumb" style={{ left: `${progress}%` }} />
         </div>
-        <span className="ps-audio-time">
-          {formatTime(current)}
-          {duration > 0 ? ` / ${formatTime(duration)}` : " / …"}
+        <span className="ps-audio-time" title={durationTitle}>
+          {formatTime(current)} / {totalLabel}
         </span>
       </div>
     </div>

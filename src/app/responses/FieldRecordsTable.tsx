@@ -16,6 +16,7 @@ import {
   getRecordCellValue,
   type RecordColumn,
   type SurveyResponseRow,
+  surveyDurationSeconds,
 } from "@/lib/surveyFieldKeys";
 import { exportRecordsExcel } from "@/lib/surveyAudioExport";
 import { questionAnswerKey, questionColumnLabel } from "@/lib/surveyText";
@@ -125,7 +126,13 @@ function RecordCell({
         </span>
       );
     }
-    return <FieldRecordAudio surveyId={row.id} hasAudio={hasSurveyAudio(row)} />;
+    return (
+      <FieldRecordAudio
+        surveyId={row.id}
+        hasAudio={hasSurveyAudio(row)}
+        fallbackDurationSec={surveyDurationSeconds(row)}
+      />
+    );
   }
   if (col.key === "geotag") {
     if (row.latitude != null && row.longitude != null) {
@@ -477,6 +484,16 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
 
   const displayTotal = selectionFilterActive ? displayResponses.length : total;
 
+  const rowsToRender = useMemo(() => {
+    let rows = displayResponses;
+    if (!selectionFilterActive && rows.length > pageSize) {
+      rows = rows.slice(offset, offset + pageSize);
+    } else if (selectionFilterActive && rows.length > pageSize) {
+      rows = rows.slice(offset, offset + pageSize);
+    }
+    return rows;
+  }, [displayResponses, selectionFilterActive, pageSize, offset]);
+
   return (
     <div className="ps-field-records">
       <div className="ps-field-records-toolbar flex-wrap gap-2">
@@ -650,7 +667,7 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
                     Loading…
                   </td>
                 </tr>
-              ) : displayResponses.length === 0 ? (
+              ) : rowsToRender.length === 0 ? (
                 <tr>
                   <td colSpan={visibleColumns.length + (canMutate ? 2 : 0)} className="ps-field-records-empty">
                     {selectionFilterActive ? "No selected rows to show." : "No records match this filter."}
@@ -658,7 +675,7 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
                 </tr>
               ) : (
                 <>
-                  {displayResponses.map((row) => (
+                  {rowsToRender.map((row) => (
                     <tr key={row.id} className={rowReviewClass(row.review_status)}>
                       {canMutate ? (
                         <td className="ps-col-select">
@@ -703,16 +720,12 @@ export default function FieldRecordsTable({ onRefresh }: Props) {
         <TablePagination
           total={displayTotal}
           offset={selectionFilterActive ? 0 : offset}
-          pageSize={selectionFilterActive ? Math.max(displayTotal, 1) : pageSize}
-          onPageChange={selectionFilterActive ? () => {} : setOffset}
-          onPageSizeChange={
-            selectionFilterActive
-              ? undefined
-              : (size) => {
-                  setPageSize(size);
-                  setOffset(0);
-                }
-          }
+          pageSize={pageSize}
+          onPageChange={setOffset}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setOffset(0);
+          }}
           pageSizeOptions={[25, 50, 100]}
         />
       </div>

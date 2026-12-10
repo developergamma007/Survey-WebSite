@@ -63,13 +63,17 @@ export async function downloadSurveyAudioFile(surveyId: number): Promise<void> {
   URL.revokeObjectURL(objectUrl);
 }
 
+function storedAudioKey(row: { audio_url?: string | null }): boolean {
+  return Boolean(row.audio_url && row.audio_url.trim().length > 0);
+}
+
 export function hasSurveyAudio(row: {
   has_audio?: boolean;
   audio_url?: string | null;
   audio_base64?: string | null;
 }): boolean {
   if (row.has_audio) return true;
-  if (row.audio_url) return true;
+  if (storedAudioKey(row)) return true;
   return Boolean(row.audio_base64 && row.audio_base64.trim().length > 50);
 }
 

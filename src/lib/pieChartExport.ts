@@ -10,26 +10,90 @@ function triggerDownload(dataUrl: string, fileName: string) {
   link.remove();
 }
 
-/** Export full Insights card (donut, % labels, right-side legend) as PNG. */
-export async function downloadChartCardAsPng(element: HTMLElement, fileName: string) {
+export type ChartCardPngCapture = {
+  dataUrl: string;
+  layoutWidth: number;
+  layoutHeight: number;
+};
+
+/** Rasterize full Insights card (donut, % labels, legend) to a PNG data URL. */
+export async function captureChartCardAsPng(element: HTMLElement): Promise<ChartCardPngCapture> {
   if (typeof window === "undefined") {
     throw new Error("Chart download is only available in the browser.");
   }
-  const width = Math.max(1, Math.round(element.offsetWidth || element.getBoundingClientRect().width));
-  const height = Math.max(1, Math.round(element.offsetHeight || element.getBoundingClientRect().height));
+  const layoutWidth = Math.max(1, Math.round(element.offsetWidth || element.getBoundingClientRect().width));
+  const layoutHeight = Math.max(1, Math.round(element.offsetHeight || element.getBoundingClientRect().height));
 
   const dataUrl = await toPng(element, {
     cacheBust: true,
     pixelRatio: 2,
     backgroundColor: "#ffffff",
-    width,
-    height,
+    width: layoutWidth,
+    height: layoutHeight,
     style: {
       transform: "scale(1)",
       transformOrigin: "top left",
     },
   });
+  return { dataUrl, layoutWidth, layoutHeight };
+}
+
+/** Export full Insights card (donut, % labels, right-side legend) as PNG. */
+export async function downloadChartCardAsPng(element: HTMLElement, fileName: string) {
+  const { dataUrl } = await captureChartCardAsPng(element);
   triggerDownload(dataUrl, fileName);
+}
+
+export type ChartCardPdfItem = {
+  element: HTMLElement;
+  title?: string;
+};
+
+/** Export multiple Insights pie cards into a single PDF (one chart per page). */
+export async function downloadChartCardsAsPdf(items: ChartCardPdfItem[], fileName: string) {
+  if (typeof window === "undefined") {
+    throw new Error("Chart download is only available in the browser.");
+  }
+  if (items.length === 0) {
+    throw new Error("No charts to export.");
+  }
+
+  const { jsPDF } = await import("jspdf");
+  const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 40;
+  const titleLineHeight = 18;
+
+  for (let index = 0; index < items.length; index += 1) {
+    if (index > 0) {
+      pdf.addPage();
+    }
+    const { element, title } = items[index]!;
+    const { dataUrl, layoutWidth, layoutHeight } = await captureChartCardAsPng(element);
+
+    let top = margin;
+    if (title?.trim()) {
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(12);
+      pdf.setTextColor(15, 23, 42);
+      pdf.text(title.trim(), margin, top + 12);
+      top += titleLineHeight;
+    }
+
+    const availW = pageWidth - margin * 2;
+    const availH = pageHeight - top - margin;
+    const scale = Math.min(availW / layoutWidth, availH / layoutHeight);
+    const imgW = layoutWidth * scale;
+    const imgH = layoutHeight * scale;
+    const x = margin + (availW - imgW) / 2;
+    const y = top + (availH - imgH) / 2;
+
+    pdf.addImage(dataUrl, "PNG", x, y, imgW, imgH);
+  }
+
+  const safeName = fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`;
+  pdf.save(safeName);
 }
 
 /** Legacy: SVG-only export (pie without HTML legend). */
