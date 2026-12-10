@@ -44,6 +44,8 @@ export function FieldRecordAudio({ surveyId, hasAudio, fallbackDurationSec = nul
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const seekPaintRef = useRef<number | null>(null);
+  const seekRafRef = useRef<number | null>(null);
   const blobUrlRef = useRef<string | null>(null);
   const blobLoadRef = useRef<Promise<string | null> | null>(null);
 
@@ -205,7 +207,7 @@ export function FieldRecordAudio({ surveyId, hasAudio, fallbackDurationSec = nul
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
     };
-  }, [src, surveyId, ensureBlobSrc]);
+  }, [src, surveyId]);
 
   useEffect(() => {
     return () => {
@@ -213,45 +215,49 @@ export function FieldRecordAudio({ surveyId, hasAudio, fallbackDurationSec = nul
     };
   }, [surveyId]);
 
+  const seekDurationSec = useCallback(
+    (audio: HTMLAudioElement) =>
+      readPlaybackDuration(audio) ||
+      duration ||
+      (fallbackDurationSec != null && fallbackDurationSec > 0 ? fallbackDurationSec : 0),
+    [duration, fallbackDurationSec],
+  );
+
+  const paintSeekPosition = useCallback((next: number) => {
+    seekPaintRef.current = next;
+    if (typeof requestAnimationFrame === "undefined") {
+      setCurrent(next);
+      return;
+    }
+    if (seekRafRef.current != null) return;
+    seekRafRef.current = requestAnimationFrame(() => {
+      seekRafRef.current = null;
+      const value = seekPaintRef.current;
+      if (value != null) setCurrent(value);
+    });
+  }, []);
+
   const seekFromClientX = useCallback(
     (clientX: number) => {
       const audio = audioRef.current;
       const track = trackRef.current;
       if (!audio || !track) return;
-      const dur = readPlaybackDuration(audio) || duration;
-      if (dur <= 0) {
-        void ensureBlobSrc().then((ok) => {
-          if (!ok) return;
-          seekFromClientX(clientX);
-        });
-        return;
-      }
+      const dur = seekDurationSec(audio);
+      if (dur <= 0) return;
+      if (!src) return;
       const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       const next = ratio * dur;
-      audio.currentTime = next;
-      setCurrent(next);
+      try {
+        audio.currentTime = next;
+      } catch {
+        // Streaming WebM may reject seek until buffered; still move the scrubber.
+      }
+      paintSeekPosition(next);
     },
-    [duration, ensureBlobSrc],
+    [seekDurationSec, src, paintSeekPosition],
   );
-
-  useEffect(() => {
-    const onPointerMove = (e: PointerEvent) => {
-      if (!draggingRef.current) return;
-      seekFromClientX(e.clientX);
-    };
-    const onPointerUp = () => {
-      draggingRef.current = false;
-    };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
-    };
-  }, [seekFromClientX]);
 
   const togglePlay = async () => {
     let audio = audioRef.current;
@@ -375,8 +381,16 @@ export function FieldRecordAudio({ surveyId, hasAudio, fallbackDurationSec = nul
           onPointerDown={(e) => {
             if (e.button !== 0 && e.pointerType === "mouse") return;
             e.preventDefault();
+            if (!src) {
+              void loadStreamSrc();
+              return;
+            }
             draggingRef.current = true;
             trackRef.current?.setPointerCapture(e.pointerId);
+            seekFromClientX(e.clientX);
+          }}
+          onPointerMove={(e) => {
+            if (!draggingRef.current) return;
             seekFromClientX(e.clientX);
           }}
           onPointerUp={(e) => {
@@ -385,11 +399,17 @@ export function FieldRecordAudio({ surveyId, hasAudio, fallbackDurationSec = nul
               trackRef.current.releasePointerCapture(e.pointerId);
             }
           }}
+          onPointerCancel={(e) => {
+            draggingRef.current = false;
+            if (trackRef.current?.hasPointerCapture(e.pointerId)) {
+              trackRef.current.releasePointerCapture(e.pointerId);
+            }
+          }}
           onKeyDown={(e) => {
             const audio = audioRef.current;
             if (!audio) return;
-            const dur = readPlaybackDuration(audio) || duration;
-            if (dur <= 0) return;
+            const dur = seekDurationSec(audio);
+            if (dur <= 0 || !src) return;
             const step = e.shiftKey ? 10 : 5;
             if (e.key === "ArrowRight") {
               e.preventDefault();
