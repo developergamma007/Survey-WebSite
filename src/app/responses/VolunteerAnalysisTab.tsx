@@ -21,11 +21,11 @@ import { API_BASE_URL } from "@/lib/config";
 import SurveyCoverageMap, { type SurveyMapPoint } from "./SurveyCoverageMap";
 import { useAdminDashboardProfile } from "./AdminDashboardContext";
 import {
+  allowedAssemblyNos,
   assemblyNameMatchesAllowedScope,
   filterAssembliesForAdmin,
   filterWardsForAdmin,
   isAssemblyScopedAdmin,
-  lockedAssemblyLabel,
   type AssemblyPick,
 } from "@/lib/adminAssemblyScope";
 import MultiFilterSelect from "./MultiFilterSelect";
@@ -384,7 +384,13 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   );
 
   const assemblies = useMemo(() => {
-    const values = Array.from(new Set(responses.map((row) => assemblyForRow(row)).filter(Boolean))).sort();
+    // Start from the permitted assembly catalog, not just response rows. A
+    // field supervisor can be assigned to an assembly with no entries yet.
+    const catalogValues = assemblyCatalog
+      .map((item) => (item.assembly_name_en || `Assembly ${item.assembly_no}`).trim())
+      .filter(Boolean);
+    const responseValues = responses.map((row) => assemblyForRow(row)).filter(Boolean);
+    const values = Array.from(new Set([...catalogValues, ...responseValues])).sort();
     if (isAssemblyScopedAdmin(adminProfile)) {
       return values.filter((name) => assemblyNameMatchesAllowedScope(name, adminProfile, assemblyCatalog));
     }
@@ -392,12 +398,17 @@ export default function VolunteerAnalysisTab({ responses }: { responses: SurveyR
   }, [responses, assemblyForRow, adminProfile, assemblyCatalog]);
 
   useEffect(() => {
-    const lockLabel = lockedAssemblyLabel(adminProfile);
-    if (lockLabel) {
-      setSelectedAssemblies({ mode: "partial", selected: [lockLabel] });
-      setSelectedWards(MULTI_FILTER_ALL);
-    }
-  }, [adminProfile]);
+    const allowed = allowedAssemblyNos(adminProfile);
+    if (allowed === null || allowed.length === 0) return;
+    const allowedSet = new Set(allowed);
+    const assignedLabels = assemblyCatalog
+      .filter((assembly) => allowedSet.has(Number(assembly.assembly_no)))
+      .map((assembly) => (assembly.assembly_name_en || `Assembly ${assembly.assembly_no}`).trim())
+      .filter(Boolean);
+    if (!assignedLabels.length) return;
+    setSelectedAssemblies({ mode: "partial", selected: assignedLabels });
+    setSelectedWards(MULTI_FILTER_ALL);
+  }, [adminProfile, assemblyCatalog]);
   const unassignedAssemblyCount = useMemo(
     () => responses.filter((row) => !assemblyForRow(row)).length,
     [responses, assemblyForRow]
