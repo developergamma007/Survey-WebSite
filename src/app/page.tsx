@@ -961,18 +961,13 @@ export function Home() {
         setVoterSuggestions([]);
         setShowDropdown(false);
         setSelectedVoter(null);
-        setWards([]);
-        setBooths([]);
-        setForm({
-          assembly: "",
-          assemblyNo: 0,
-          gbaWard: "",
-          gbaWardId: 0,
+        // Keep the resolved link scope. Clearing it forces the next submission
+        // to race the asynchronous ward/assembly bootstrap.
+        setForm((prev) => ({
+          ...prev,
           pollingStationName: "",
           pollingStationId: 0,
           pollingStationNumber: "",
-          surveyorName: form.surveyorName,
-          surveyorMobile: form.surveyorMobile,
           interviewerName: "",
           interviewerAge: "",
           interviewerGender: "",
@@ -992,7 +987,7 @@ export function Home() {
           q3: "",
           q4: "",
           dynamicAnswers: {},
-        });
+        }));
         setAudioUrl(null);
         setAudioBase64(null);
         setSurveyStartedAt(null);
