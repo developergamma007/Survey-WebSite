@@ -1065,9 +1065,71 @@
 
 .ps-field-records-table th.ps-col-review,
 .ps-field-records-table td.ps-col-review {
-  width: 140px !important;
-  min-width: 140px !important;
-  max-width: 140px !important;
+  width: 156px !important;
+  min-width: 156px !important;
+  max-width: 156px !important;
+}
+
+.ps-review-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ps-review-btn {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ps-review-btn-approve {
+  background: rgba(255, 255, 255, 0.55);
+  color: #047857;
+  border-color: #86efac;
+}
+
+.ps-review-btn-approve:hover {
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.ps-review-btn-approve.is-active {
+  background: #047857;
+  color: #fff;
+  border-color: #047857;
+}
+
+.ps-review-btn-approve.is-active:hover {
+  background: #065f46;
+  border-color: #065f46;
+}
+
+.ps-review-btn-reject {
+  background: rgba(255, 255, 255, 0.55);
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.ps-review-btn-reject:hover {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.ps-review-btn-reject.is-active {
+  background: #dc2626;
+  color: #fff;
+  border-color: #dc2626;
+}
+
+.ps-review-btn-reject.is-active:hover {
+  background: #b91c1c;
+  border-color: #b91c1c;
 }
 
 .ps-field-records-table .ps-col-narrow {

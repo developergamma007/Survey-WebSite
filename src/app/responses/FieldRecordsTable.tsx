@@ -187,29 +187,28 @@ function ReviewActionCell({
   onReject: () => void;
 }) {
   const value = normalizeReviewStatus(status);
-  if (value === "approved") {
-    return (
-      <span className="inline-flex rounded-md bg-emerald-700/10 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-900">
-        Approved
-      </span>
-    );
-  }
-  if (value === "rejected") {
-    return (
-      <span className="inline-flex rounded-md bg-red-700/10 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-red-900">
-        Rejected
-      </span>
-    );
-  }
+  const isApproved = value === "approved";
+  const isRejected = value === "rejected";
+
   return (
-    <>
-      <button type="button" className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900" onClick={onApprove}>
+    <span className="ps-review-actions" role="group" aria-label="Review actions">
+      <button
+        type="button"
+        className={`ps-review-btn ps-review-btn-approve${isApproved ? " is-active" : ""}`}
+        onClick={onApprove}
+        aria-pressed={isApproved}
+      >
         Approve
       </button>
-      <button type="button" className="ml-2 text-[10px] font-bold text-red-700 hover:text-red-900" onClick={onReject}>
+      <button
+        type="button"
+        className={`ps-review-btn ps-review-btn-reject${isRejected ? " is-active" : ""}`}
+        onClick={onReject}
+        aria-pressed={isRejected}
+      >
         Reject
       </button>
-    </>
+    </span>
   );
 }
 
